@@ -22,9 +22,12 @@ const COMMAND_DEFINITIONS = [
     phrases: [
       "switch push up",
       "switch pushup",
+      "switch pushups",
       "switch push ups",
       "switch to push up",
       "switch to pushup",
+      "switch to push ups",
+      "switch to pushups",
       "push up",
       "pushup",
       "push ups",
@@ -58,7 +61,7 @@ const COMMAND_DEFINITIONS = [
   },
   {
     command: Command.RESET,
-    phrases: ["reset", "restart", "clear", "zero"],
+    phrases: ["reset count", "reset reps", "reset", "restart", "zero"],
   },
   {
     command: Command.STOP,
@@ -184,7 +187,8 @@ export function matchCommand(transcript, options = {}) {
     return result;
   }
 
-  // 3. Fuzzy match pada n-gram 1..3 kata, hanya untuk frasa >= 4 karakter
+  // 3. Fuzzy match pada n-gram 1..3 kata, hanya untuk kandidat >= 5 karakter
+  // (mencegah kata 4 huruf seperti "what"/"old" memicu "wait"/"hold" secara keliru).
   const tokens = normalized.split(" ");
   const candidates = [];
   for (let size = 1; size <= Math.min(3, tokens.length); size += 1) {
@@ -195,7 +199,7 @@ export function matchCommand(transcript, options = {}) {
 
   let bestFuzzy = null;
   for (const candidate of candidates) {
-    if (candidate.length < 4) continue;
+    if (candidate.length < 5) continue;
     for (const def of COMMAND_DEFINITIONS) {
       for (const phrase of def.phrases) {
         if (phrase.length < 4) continue;

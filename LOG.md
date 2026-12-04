@@ -1,22 +1,75 @@
 # Log Perubahan Proyek
 
-Catatan kronologis perubahan kode, penambahan fitur, konfigurasi, dan dokumentasi pada repositori **Exercise Repetition Counter**.
+Catatan kronologis perubahan kode, panduan integrasi antar-PIC (**Orang A: Vision/UI** dan **Orang B: Audio/Logic**), serta riwayat pengujian pada repositori **Exercise Repetition Counter**.
+
+---
+
+## Panduan Cepat untuk Rekan Tim (Orang A / Vision & UI)
+
+Bagian ini merangkum hal yang perlu diketahui Orang A saat menyambungkan modul **Pose**, **Optical Flow**, dan **UI** dengan pekerjaan Orang B di branch `Audio-Logics-Branch`.
+
+### 1. Cara Menyambungkan Modul Orang A via Event Bus (`src/core/eventBus.js`)
+Orang A tidak perlu mengimpor modul `src/logic/` atau `src/modules/audio/` secara langsung. Cukup pakai `bus` dan enum `Events` dari `src/core/types.js`:
+- **Dari `PoseModule` (`A7` / `I1`)**:
+  - Pancarkan `bus.emit(Events.POSE, poseResult)` di setiap frame sesuai tipe `PoseResult` pada [src/core/types.js](src/core/types.js).
+  - `wireSessionBus` di [src/logic/sessionBridge.js](src/logic/sessionBridge.js) sudah mendengarkan `Events.POSE` dan otomatis meneruskannya ke `SessionManager` saat status sesi `ACTIVE`.
+  - **Penting untuk `B11` Tahap 2**: saat `A7` (export log sudut JSON) sudah jadi, format array `[PoseResult, ...]` sudah bisa langsung diputar ulang ke `SquatCounter`, `PushupCounter`, dan `JumpingJackCounter` untuk mengkalibrasi threshold awal di [src/core/config.js](src/core/config.js).
+- **Dari `FlowModule` (`A12` / `I1`)**:
+  - Pancarkan `bus.emit(Events.FLOW, flowResult)`. Nilai terbaru sudah disimpan oleh `wireSessionBus` (`getLatestFlow()`) dan `RepCounter` sudah memiliki hook `canTransition(fromPhase, toPhase, poseResult, flowResult)` untuk tahap validasi gabungan **`I3` (Bareng)**.
+- **Untuk Panel Status `U2` (`src/ui/`)**:
+  - Dengarkan `bus.on(Events.SESSION, (state) => ...)` untuk menerima `{ exercise, status, reps, phase, lastCommand }`.
+  - Dengarkan `bus.on(Events.REP, ({ exercise, count, ts }) => ...)` untuk animasi/notifikasi tiap repetisi baru.
+  - Dengarkan `bus.on(Events.COMMAND, ({ command, transcript, ts }) => ...)` jika UI ingin menampilkan transkrip perintah suara terakhir.
+
+### 2. Audit Batas Pekerjaan terhadap `track.md` (Orang A vs Orang B)
+- **Area Orang A yang tetap bersih**: direktori `src/modules/pose/`, `src/modules/flow/`, dan `src/ui/` tidak disentuh sama sekali (masih `.gitkeep`).
+- **Kontrak bersama tetap utuh**: [src/core/types.js](src/core/types.js) tidak diubah; [src/core/config.js](src/core/config.js) hanya ditambah field di bawah `CONFIG.audio` dan `CONFIG.exercises.minRepIntervalMs` tanpa mengubah parameter `camera`, `pose`, maupun `flow`.
+- **Catatan irisan di `index.html` & `src/main.js` (terkait `U2` milik Orang A)**:
+  - Di [index.html](index.html) dan [src/main.js](src/main.js), Orang B membuat **panel status sementara** (`Status Sesi Olahraga` + `Uji Audio & Voice`) agar pipeline suara dan state machine bisa langsung dites di browser sebelum `U1`/`U2` selesai.
+  - Karena job **`U2` (Panel Status)** adalah milik **Orang A**, saat Orang A mengerjakan `src/ui/` (`U1`, `U2`) dan `I1`, tampilan panel sementara di [index.html](index.html) dan [src/main.js](src/main.js) dapat langsung diganti atau dipindahkan ke `src/ui/` milik Orang A. Cukup pertahankan pemanggilan `createAudioModule`, `createSessionManager`, dan `wireSessionBus` di `src/main.js`.
+
+### 3. Cara Menjalankan & Menguji Secara Lokal
+```bash
+npm install
+npm test        # menjalankan 10 file unit test Vitest (40 test)
+npm run dev     # membuka halaman uji di localhost (izin mic/kamera aktif)
+npm run build   # memeriksa build produksi ke dist/
+```
+- **Catatan model suara Vosk**: untuk mengetes tombol **Aktifkan Mikrofon & Vosk** secara langsung, letakkan arsip `vosk-model-small-en-us-0.15.tar.gz` ke `public/models/` (lihat catatan di [src/modules/audio/README.md](src/modules/audio/README.md)). Tanpa file model tersebut, tombol **Uji Mic + VAD Saja**, **Uji Matcher**, dan **Simulasi 1 Rep (Pose)** tetap bisa langsung dipakai.
 
 ---
 
 ## 2026-12-04
 
+### Daftar Todo Belum Terchecklist di [todolistaudio.md](todolistaudio.md) & Alasannya
+- **`B11` Tahap 2 (Replay data JSON nyata dari `A7` & kalibrasi `CONFIG.exercises`)**:
+  - **Alasan belum terchecklist**: bergantung pada job **`A7`** (export log sudut JSON dari `PoseModule`) milik Orang A. Direktori `src/modules/pose/` saat ini masih kosong (hanya `.gitkeep`), sehingga data sudut nyata dari video/webcam belum tersedia untuk kalibrasi. Tahap 1 (`B11`: uji sinyal sinus sintetis, *jitter*, dan replay contoh JSON) sudah selesai dan lulus di [tests/repCounter.test.js](tests/repCounter.test.js).
+- **`T2` (Pengujian akurasi voice command: uji suara live di browser, tenang vs berisik)**:
+  - **Alasan belum terchecklist penuh**: benchmark otomatis 8 perintah x 10 variasi transkrip, simulasi gerbang VAD tenang/berisik, serta tuning grammar/*fuzzy match* sudah selesai ([tests/voiceBenchmark.test.js](tests/voiceBenchmark.test.js) dan [docs/T2_AUDIO_EVALUATION.md](docs/T2_AUDIO_EVALUATION.md)), tetapi bagian uji suara manusia secara langsung di browser belum bisa dijalankan karena belum ada rekaman suara live dan arsip model `vosk-model-small-en-us-0.15.tar.gz` di `public/models/`.
+- **`B13` (Fase Tambahan: Folder Suara Kustom & Pemilih Suara di Web)**:
+  - **Alasan belum terchecklist**: merupakan fitur tambahan di luar lingkup inti [track.md](track.md) yang baru dicatat ke [todolistaudio.md](todolistaudio.md) dan belum masuk tahap implementasi.
+- **`P3` (Fase Opsional: Pyodide `logic/*.py` & `dsp.py`)**:
+  - **Alasan belum terchecklist**: bersifat opsional dan bergantung pada keputusan `0.1`, spike `P1`, serta selesainya bridge Web Worker `P2`. Hingga saat ini belum ada keputusan memakai Pyodide maupun implementasi `P1`/`P2`.
+
+### Implementasi Fase 4: Benchmark & Tuning Audio (`T2` Tahap Otomatis)
+- **Tuning Grammar & Fuzzy Matching**:
+  - Menyetel `CONFIG.audio.fuzzyMinSimilarity` menjadi `0.77` pada [src/core/config.js](src/core/config.js) untuk menangkap variasi pengenalan seperti `"how money"`.
+  - Memperbarui [src/modules/audio/commandMatcher.js](src/modules/audio/commandMatcher.js): menghapus alias `"clear"` yang memicu false positive `"clean" -> reset`, membatasi kandidat fuzzy minimal 5 karakter, menambah frasa `"reset count"` / `"reset reps"` agar tidak tertukar dengan `"count"`, serta melengkapi variasi `"switch pushups"` / `"switch to push ups"`.
+- **Suite Benchmark & Laporan Evaluasi `T2`**:
+  - Menambahkan [tests/voiceBenchmark.test.js](tests/voiceBenchmark.test.js) (matriks 8 perintah x 10 variasi ucapan = 80 kasus, 20 *distractor* non-perintah, dan simulasi gerbang VAD tenang vs berisik).
+  - Menambahkan [docs/T2_AUDIO_EVALUATION.md](docs/T2_AUDIO_EVALUATION.md) berisi hasil benchmark otomatis, catatan tuning, dan tabel template uji suara manusia langsung di browser (tenang vs berisik).
+  - Verifikasi `npm test` (`vitest run`): 10 file test (40 test) lulus; `npm run build` (`vite build`) berhasil membangun ke `dist/`.
+
 ### Implementasi Fase 3: Integrasi Event Bus (`I2`)
 - **Bridge & Orkestrasi Event Bus**:
   - Menambahkan [src/logic/sessionBridge.js](src/logic/sessionBridge.js) (`wireSessionBus`) dan mengekspornya melalui [src/logic/index.js](src/logic/index.js) untuk menghubungkan `Events.COMMAND`, `Events.POSE`, dan `Events.FLOW` (persiapan koordinasi `I3`) ke `SessionManager` melalui `bus`.
 - **Integrasi Aplikasi & Panel Status Web**:
-  - Memperbarui [src/main.js](src/main.js) dan [index.html](index.html) agar `AudioModule` dan `SessionManager` terhubung *end-to-end* lewat `bus`, lengkap dengan panel status sesi (`exercise`, `status`, `reps`, `phase`, `lastCommand`) serta tombol **Simulasi 1 Rep (Pose)** untuk menguji alur event tanpa menunggu `PoseModule` (`A7`).
+  - Memperbarui [src/main.js](src/main.js) dan [index.html](index.html) agar `AudioModule` dan `SessionManager` terhubung *end-to-end* lewat `bus`, lengkap dengan panel status sementara (`exercise`, `status`, `reps`, `phase`, `lastCommand`) serta tombol **Simulasi 1 Rep (Pose)** untuk menguji alur event sebelum `PoseModule` (`A7`) dan `U2` tersedia.
 - **Pengujian & Verifikasi**:
   - Menambahkan tes integrasi [tests/integrationAudioSession.test.js](tests/integrationAudioSession.test.js) yang memverifikasi alur penuh `AudioModule` -> `Events.COMMAND` -> `wireSessionBus` -> `SessionManager` -> `Events.SESSION` / `Events.REP` untuk seluruh 8 perintah suara.
-  - Verifikasi `npm test` (`vitest run`): 9 file test (37 test) lulus.
-  - Verifikasi `npm run build` (`vite build`): bundle produksi terbangun ke `dist/`.
+  - Verifikasi `npm test` (`vitest run`): 9 file test (37 test) lulus; `npm run build` (`vite build`) berhasil.
 
-### Implementasi Fase 2: State Machine Repetisi & Session (`B7` sampai `B12`)
+### Implementasi Fase 2: State Machine Repetisi & Session (`B7` sampai `B12`, Commit `09def13`)
 - **Konfigurasi ([src/core/config.js](src/core/config.js))**:
   - Menambahkan `CONFIG.exercises.minRepIntervalMs` (`400` ms) sebagai guard jeda minimum antar repetisi valid.
 - **Base Class & Aturan Olahraga (`B7` sampai `B10`)**:
@@ -27,36 +80,27 @@ Catatan kronologis perubahan kode, penambahan fitur, konfigurasi, dan dokumentas
   - Menambahkan [src/logic/sessionManager.js](src/logic/sessionManager.js) (`createSessionManager`) untuk mengelola `SessionState` (`IDLE`, `ACTIVE`, `PAUSED`) terhadap seluruh 8 `Command`, memancarkan `Events.SESSION` dan `Events.REP` ke `bus`, serta memicu beep/TTS.
 - **Pengujian & Verifikasi (`B11`)**:
   - Menambahkan [tests/repCounter.test.js](tests/repCounter.test.js) (sinyal sinus sintetis, kasus *jitter* di sekitar threshold, validasi sisi tunggal, hook `canTransition`, dan replay contoh log JSON format `PoseResult`) serta [tests/sessionManager.test.js](tests/sessionManager.test.js).
-  - Verifikasi `npm test` (`vitest run`): 8 file test (36 test) lulus. Catatan: kalibrasi dengan data export JSON nyata dari `A7` (`B11` tahap 2) menunggu penyelesaian `A7` oleh Orang A.
-  - Verifikasi `npm run build` (`vite build`): bundle produksi terbangun ke `dist/`.
+  - Verifikasi `npm test` (`vitest run`): 8 file test (36 test) lulus; `npm run build` (`vite build`) berhasil.
 
-### Dokumentasi & Perencanaan Kerja (`todolistaudio.md`, `LOG.md`)
-- Menambahkan bagian **Expected Output** (mencakup output kode dan tampilan/perilaku di web) di bawah setiap fase pada [todolistaudio.md](todolistaudio.md).
-- Memperbarui status job `B1` sampai `B10` dan `B12` pada [todolistaudio.md](todolistaudio.md) menjadi selesai (serta `B11` tahap 1 selesai, menunggu export JSON `A7`).
-- Menambahkan job `B13` (**Fase Tambahan: Folder Suara Kustom & Pemilih Suara di Web**) ke [todolistaudio.md](todolistaudio.md) beserta rincian tugas dan *Expected Output* untuk implementasi berikutnya.
-- Membuat berkas `LOG.md` di root repositori untuk mencatat riwayat perubahan kode dan penambahan fitur.
+### Dokumentasi & Perencanaan Kerja (`todolistaudio.md`, `LOG.md`, Commit `be978fe`)
+- Menambahkan bagian **Expected Output** (kode dan tampilan/perilaku di web) di bawah setiap fase pada [todolistaudio.md](todolistaudio.md).
+- Memperbarui status job `B1`–`B10`, `B12`, dan `I2` pada [todolistaudio.md](todolistaudio.md), serta menambahkan job tambahan `B13` (*Folder Suara Kustom & Pemilih Suara di Web*).
+- Membuat berkas `LOG.md` di root repositori.
 
 ### Implementasi Fase 1: Audio & Voice (`B1` sampai `B6`, Commit `70d0f5c`)
 - **Dependensi & Konfigurasi**:
   - Menambahkan paket `vosk-browser` (`^0.0.8`) pada [package.json](package.json) dan [package-lock.json](package-lock.json).
-  - Menambahkan parameter kalibrasi audio, VAD, *pre-roll*, *fuzzy matching*, cooldown perintah, dan `modelUrl` di [src/core/config.js](src/core/config.js) tanpa mengubah kontrak data di [src/core/types.js](src/core/types.js).
+  - Menambahkan parameter audio, VAD, *pre-roll*, *fuzzy matching*, cooldown perintah, dan `modelUrl` di [src/core/config.js](src/core/config.js).
 - **Pipeline Mikrofon & AudioWorklet (`B1`)**:
-  - Menambahkan [src/modules/audio/pcmWorklet.js](src/modules/audio/pcmWorklet.js) (`PcmFrameProcessor`) untuk mengirim frame PCM mono dari audio thread ke main thread.
-  - Menambahkan [src/modules/audio/micStream.js](src/modules/audio/micStream.js) (`createMicStream`, `formatMicError`) untuk menangkap mikrofon via `getUserMedia`, `AudioContext` 16 kHz, penanganan *user gesture* (`resume()`), *linear resampling* jika sample rate perangkat berbeda, framing tetap 30 ms (480 sampel), dan pesan error izin/perangkat.
+  - Menambahkan [src/modules/audio/pcmWorklet.js](src/modules/audio/pcmWorklet.js) dan [src/modules/audio/micStream.js](src/modules/audio/micStream.js) (`AudioContext` 16 kHz, *user gesture* `resume()`, *linear resampling*, framing 30 ms / 480 sampel, serta error handling mic).
 - **Ekstraksi Fitur DSP & VAD (`B2`, `B3`)**:
   - Menambahkan [src/modules/audio/dsp.js](src/modules/audio/dsp.js) (`computeRms`, `computeZcr`, `extractAudioFeatures`, `resampleLinear`).
-  - Menambahkan [src/modules/audio/vad.js](src/modules/audio/vad.js) (`createVad`) berbasis energi RMS dengan kalibrasi *noise floor* awal, adaptasi lambat saat senyap, dan *hangover* 300 ms (`speech_start` / `speech_end`).
+  - Menambahkan [src/modules/audio/vad.js](src/modules/audio/vad.js) (`createVad`) dengan kalibrasi *noise floor* awal dan *hangover* 300 ms.
 - **Engine Vosk, Command Matcher, & AudioModule (`B4`, `B5`, `B6`)**:
-  - Menambahkan [src/modules/audio/voskEngine.js](src/modules/audio/voskEngine.js) (`createVoskEngine`, `resolveModelUrl`) dengan dukungan *restricted grammar* dan pengukuran waktu muat model.
-  - Mencatat keputusan engine `vosk-browser` serta strategi pemuatan dan caching model (`R1`) di [src/modules/audio/README.md](src/modules/audio/README.md).
-  - Menambahkan [src/modules/audio/commandMatcher.js](src/modules/audio/commandMatcher.js) (`matchCommand`, `normalizeTranscript`, `COMMAND_GRAMMAR`) untuk memetakan transkrip ke seluruh 8 enum `Command` melalui pencocokan exact, batas frasa, dan *fuzzy match*.
-  - Menambahkan [src/modules/audio/audioModule.js](src/modules/audio/audioModule.js) (`createAudioModule`) yang menggabungkan stream mic, DSP, gerbang VAD + *pre-roll*, Vosk, cooldown perintah, dan pemancaran `Events.COMMAND` ke `bus`.
-- **Halaman Uji Web Fase 1**:
-  - Memperbarui [index.html](index.html) dan [src/main.js](src/main.js) dengan panel uji audio interaktif: tombol **Aktifkan Mikrofon & Vosk**, tombol **Uji Mic + VAD Saja**, tombol **Hentikan**, meter RMS/ZCR/threshold VAD real-time, simulasi transkrip (**Uji Matcher**), dan log event `Events.COMMAND`.
-- **Pengujian & Verifikasi**:
-  - Menambahkan suite unit test [tests/dsp.test.js](tests/dsp.test.js), [tests/vad.test.js](tests/vad.test.js), [tests/commandMatcher.test.js](tests/commandMatcher.test.js), dan [tests/audioModule.test.js](tests/audioModule.test.js).
-  - Verifikasi `npm test` (`vitest run`): 6 file test (26 test) lulus.
-  - Verifikasi `npm run build` (`vite build`): bundle produksi terbangun ke `dist/`.
+  - Menambahkan [src/modules/audio/voskEngine.js](src/modules/audio/voskEngine.js), [src/modules/audio/README.md](src/modules/audio/README.md), [src/modules/audio/commandMatcher.js](src/modules/audio/commandMatcher.js), dan [src/modules/audio/audioModule.js](src/modules/audio/audioModule.js).
+- **Halaman Uji Web & Pengujian**:
+  - Menambahkan kontrol uji audio pada [index.html](index.html) dan [src/main.js](src/main.js).
+  - Menambahkan unit test [tests/dsp.test.js](tests/dsp.test.js), [tests/vad.test.js](tests/vad.test.js), [tests/commandMatcher.test.js](tests/commandMatcher.test.js), dan [tests/audioModule.test.js](tests/audioModule.test.js) (6 file test, 26 test lulus; `vite build` berhasil).
 
 ---
 
