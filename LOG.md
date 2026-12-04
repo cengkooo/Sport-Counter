@@ -6,9 +6,24 @@ Catatan kronologis perubahan kode, penambahan fitur, konfigurasi, dan dokumentas
 
 ## 2026-12-04
 
+### Implementasi Fase 2: State Machine Repetisi & Session (`B7` sampai `B12`)
+- **Konfigurasi ([src/core/config.js](src/core/config.js))**:
+  - Menambahkan `CONFIG.exercises.minRepIntervalMs` (`400` ms) sebagai guard jeda minimum antar repetisi valid.
+- **Base Class & Aturan Olahraga (`B7` sampai `B10`)**:
+  - Menambahkan [src/logic/repCounter.js](src/logic/repCounter.js) (`RepCounter`, `pickValidAverage`, `DEFAULT_PHASES`) dengan state machine 4 fase, *hysteresis* dua threshold, guard anti hitung ganda (`minRepIntervalMs`), penanganan frame tidak valid, serta hook `canTransition` untuk integrasi validasi flow (`I3`).
+  - Menambahkan [src/logic/squatCounter.js](src/logic/squatCounter.js) (`SquatCounter`), [src/logic/pushupCounter.js](src/logic/pushupCounter.js) (`PushupCounter`), [src/logic/jumpingJackCounter.js](src/logic/jumpingJackCounter.js) (`JumpingJackCounter`), dan [src/logic/index.js](src/logic/index.js) (`createExerciseCounter`).
+- **SessionManager & Audio Feedback (`B12`)**:
+  - Menambahkan [src/logic/audioFeedback.js](src/logic/audioFeedback.js) (`createAudioFeedback`) untuk bunyi beep via Web Audio API oscillator dan pengumuman respon perintah via `speechSynthesis`.
+  - Menambahkan [src/logic/sessionManager.js](src/logic/sessionManager.js) (`createSessionManager`) untuk mengelola `SessionState` (`IDLE`, `ACTIVE`, `PAUSED`) terhadap seluruh 8 `Command`, memancarkan `Events.SESSION` dan `Events.REP` ke `bus`, serta memicu beep/TTS.
+- **Pengujian & Verifikasi (`B11`)**:
+  - Menambahkan [tests/repCounter.test.js](tests/repCounter.test.js) (sinyal sinus sintetis, kasus *jitter* di sekitar threshold, validasi sisi tunggal, hook `canTransition`, dan replay contoh log JSON format `PoseResult`) serta [tests/sessionManager.test.js](tests/sessionManager.test.js).
+  - Verifikasi `npm test` (`vitest run`): 8 file test (36 test) lulus. Catatan: kalibrasi dengan data export JSON nyata dari `A7` (`B11` tahap 2) menunggu penyelesaian `A7` oleh Orang A.
+  - Verifikasi `npm run build` (`vite build`): bundle produksi terbangun ke `dist/`.
+
 ### Dokumentasi & Perencanaan Kerja (`todolistaudio.md`, `LOG.md`)
 - Menambahkan bagian **Expected Output** (mencakup output kode dan tampilan/perilaku di web) di bawah setiap fase pada [todolistaudio.md](todolistaudio.md).
-- Memperbarui status job `B1` sampai `B6` pada [todolistaudio.md](todolistaudio.md) menjadi selesai setelah implementasi dan pengujian Fase 1 lulus.
+- Memperbarui status job `B1` sampai `B10` dan `B12` pada [todolistaudio.md](todolistaudio.md) menjadi selesai (serta `B11` tahap 1 selesai, menunggu export JSON `A7`).
+- Menambahkan job `B13` (**Fase Tambahan: Folder Suara Kustom & Pemilih Suara di Web**) ke [todolistaudio.md](todolistaudio.md) beserta rincian tugas dan *Expected Output* untuk implementasi berikutnya.
 - Membuat berkas `LOG.md` di root repositori untuk mencatat riwayat perubahan kode dan penambahan fitur.
 
 ### Implementasi Fase 1: Audio & Voice (`B1` sampai `B6`, Commit `70d0f5c`)

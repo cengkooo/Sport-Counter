@@ -32,6 +32,7 @@ export const CONFIG = {
   },
   // Threshold awal (derajat) hanya tebakan, WAJIB dikalibrasi dengan video uji.
   exercises: {
+    minRepIntervalMs: 400, // jeda minimum antar repetisi valid (anti double counting)
     squat: { upAngle: 160, downAngle: 100 },
     pushup: { upAngle: 160, downAngle: 90 },
     jumpingJack: { openThreshold: 1.6, closedThreshold: 1.1 }, // rasio terhadap lebar bahu
