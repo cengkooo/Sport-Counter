@@ -5,14 +5,136 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Exercise Repetition Counter</title>
     <style>
-      :root { color-scheme: light dark; font-family: Arial, Helvetica, sans-serif; }
-      body { margin: 0; padding: 2rem; max-width: 40rem; line-height: 1.5; }
-      code { font-family: ui-monospace, Menlo, monospace; }
+      :root {
+        color-scheme: light dark;
+        font-family: Arial, Helvetica, sans-serif;
+      }
+      body {
+        margin: 0;
+        padding: 1.5rem;
+        max-width: 52rem;
+        line-height: 1.5;
+      }
+      code {
+        font-family: ui-monospace, Menlo, monospace;
+      }
+      .card {
+        border: 1px solid #8884;
+        border-radius: 8px;
+        padding: 1rem 1.25rem;
+        margin-top: 1rem;
+      }
+      .row {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.5rem;
+        align-items: center;
+      }
+      button {
+        padding: 0.5rem 0.9rem;
+        border-radius: 6px;
+        border: 1px solid #8886;
+        cursor: pointer;
+        font-size: 0.95rem;
+      }
+      button:disabled {
+        opacity: 0.5;
+        cursor: not-allowed;
+      }
+      .meter-wrap {
+        height: 12px;
+        background: #8883;
+        border-radius: 999px;
+        overflow: hidden;
+        margin: 0.5rem 0;
+      }
+      .meter-bar {
+        height: 100%;
+        width: 0%;
+        background: #22c55e;
+        transition: width 60ms linear;
+      }
+      .badge {
+        display: inline-block;
+        padding: 0.15rem 0.55rem;
+        border-radius: 999px;
+        font-size: 0.8rem;
+        border: 1px solid #8885;
+      }
+      .badge-speaking {
+        background: #16a34a33;
+        border-color: #16a34a;
+      }
+      .badge-error {
+        background: #dc262633;
+        border-color: #dc2626;
+      }
+      ul.log {
+        list-style: none;
+        padding: 0;
+        margin: 0.5rem 0 0;
+        max-height: 14rem;
+        overflow-y: auto;
+        font-family: ui-monospace, Menlo, monospace;
+        font-size: 0.85rem;
+      }
+      ul.log li {
+        padding: 0.25rem 0;
+        border-bottom: 1px solid #8882;
+      }
     </style>
   </head>
   <body>
     <h1>Exercise Repetition Counter</h1>
     <p id="status">Memuat...</p>
+
+    <section class="card" aria-label="Panel Uji Audio & Voice (Fase 1)">
+      <h2>Uji Audio &amp; Voice Command (Fase 1)</h2>
+      <div class="row">
+        <button id="btn-start-audio" type="button">Aktifkan Mikrofon &amp; Vosk</button>
+        <button id="btn-start-vad" type="button">Uji Mic + VAD Saja</button>
+        <button id="btn-stop-audio" type="button" disabled>Hentikan</button>
+        <span id="mic-badge" class="badge">Nonaktif</span>
+      </div>
+
+      <p id="audio-status-detail">
+        Klik tombol di atas untuk memulai (user gesture diperlukan untuk AudioContext).
+      </p>
+
+      <div>
+        <div class="row">
+          <span>Level RMS: <code id="rms-val">0.000</code></span>
+          <span>ZCR: <code id="zcr-val">0.000</code></span>
+          <span>Threshold VAD: <code id="vad-thresh">-</code></span>
+          <span id="vad-badge" class="badge">Diam</span>
+        </div>
+        <div class="meter-wrap">
+          <div id="rms-bar" class="meter-bar"></div>
+        </div>
+      </div>
+
+      <div>
+        <p>
+          Perintah yang didukung:
+          <code>start</code>, <code>stop</code>, <code>resume</code>, <code>reset</code>,
+          <code>how many</code>, <code>switch squat</code>, <code>switch push up</code>,
+          <code>switch jumping jack</code>
+        </p>
+        <div class="row">
+          <input
+            id="sim-transcript"
+            type="text"
+            placeholder="Simulasi transkrip (mis. switch push up)"
+            aria-label="Simulasi transkrip"
+          />
+          <button id="btn-sim-transcript" type="button">Uji Matcher</button>
+        </div>
+      </div>
+
+      <h3>Log Event Command &amp; Transkrip</h3>
+      <ul id="command-log" class="log"></ul>
+    </section>
+
     <script type="module" src="/src/main.js"></script>
   </body>
 </html>

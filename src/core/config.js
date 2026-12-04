@@ -22,6 +22,13 @@ export const CONFIG = {
     sampleRate: 16000,
     frameMs: 30,
     vadHangoverMs: 300,
+    vadCalibrationFrames: 15, // ~450 ms awal untuk kalibrasi noise floor
+    vadMinRms: 0.015, // batas minimum RMS agar ruangan senyap tidak memicu suara
+    vadMultiplier: 2.5, // threshold adaptif = max(vadMinRms, noiseFloor * vadMultiplier)
+    vadPreRollFrames: 3, // jumlah frame sebelum speech_start yang ikut dikirim ke ASR
+    fuzzyMinSimilarity: 0.72, // skor minimum fuzzy match command suara
+    commandCooldownMs: 800, // jeda anti duplikat perintah identik beruntun
+    modelUrl: "./models/vosk-model-small-en-us-0.15.tar.gz",
   },
   // Threshold awal (derajat) hanya tebakan, WAJIB dikalibrasi dengan video uji.
   exercises: {
