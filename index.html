@@ -82,11 +82,64 @@
         padding: 0.25rem 0;
         border-bottom: 1px solid #8882;
       }
+      .status-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+        gap: 0.75rem;
+        margin: 0.75rem 0;
+      }
+      .stat-box {
+        border: 1px solid #8883;
+        border-radius: 6px;
+        padding: 0.6rem 0.75rem;
+      }
+      .stat-label {
+        font-size: 0.78rem;
+        opacity: 0.75;
+      }
+      .stat-value {
+        font-size: 1.15rem;
+        font-weight: 700;
+        margin-top: 0.15rem;
+      }
     </style>
   </head>
   <body>
     <h1>Exercise Repetition Counter</h1>
     <p id="status">Memuat...</p>
+
+    <section class="card" aria-label="Panel Status Sesi & Integrasi">
+      <h2>Status Sesi Olahraga (Integrasi Audio + Logic)</h2>
+      <div class="status-grid">
+        <div class="stat-box">
+          <div class="stat-label">Olahraga Aktif</div>
+          <div id="session-exercise" class="stat-value">squat</div>
+        </div>
+        <div class="stat-box">
+          <div class="stat-label">Status Sesi</div>
+          <div id="session-status" class="stat-value">IDLE</div>
+        </div>
+        <div class="stat-box">
+          <div class="stat-label">Repetisi</div>
+          <div id="session-reps" class="stat-value">0</div>
+        </div>
+        <div class="stat-box">
+          <div class="stat-label">Fase Gerakan</div>
+          <div id="session-phase" class="stat-value">UP</div>
+        </div>
+        <div class="stat-box">
+          <div class="stat-label">Perintah Terakhir</div>
+          <div id="session-last-cmd" class="stat-value">-</div>
+        </div>
+      </div>
+
+      <div class="row">
+        <button id="btn-sim-pose-rep" type="button">Simulasi 1 Rep (Pose)</button>
+        <span class="stat-label">
+          Menghitung jika status sesi <code>ACTIVE</code> (ucapkan <code>start</code> atau uji lewat matcher).
+        </span>
+      </div>
+    </section>
 
     <section class="card" aria-label="Panel Uji Audio & Voice (Fase 1)">
       <h2>Uji Audio &amp; Voice Command (Fase 1)</h2>

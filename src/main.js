@@ -1,13 +1,21 @@
 import { APP_NAME, APP_VERSION, CONFIG } from "./core/config.js";
 import { bus } from "./core/eventBus.js";
-import { Events } from "./core/types.js";
+import { Events, Exercise, emptyPoseResult } from "./core/types.js";
+import { createSessionManager, wireSessionBus } from "./logic/index.js";
 import { createAudioModule } from "./modules/audio/audioModule.js";
 import { extractAudioFeatures } from "./modules/audio/dsp.js";
 import { createMicStream } from "./modules/audio/micStream.js";
 import { createVad } from "./modules/audio/vad.js";
 
 const statusEl = document.getElementById("status");
-statusEl.textContent = `${APP_NAME} v${APP_VERSION}: Modul Audio & Voice (Fase 1) siap diuji.`;
+statusEl.textContent = `${APP_NAME} v${APP_VERSION}: AudioModule & SessionManager terhubung via event bus.`;
+
+const sessionExerciseEl = document.getElementById("session-exercise");
+const sessionStatusEl = document.getElementById("session-status");
+const sessionRepsEl = document.getElementById("session-reps");
+const sessionPhaseEl = document.getElementById("session-phase");
+const sessionLastCmdEl = document.getElementById("session-last-cmd");
+const btnSimPoseRep = document.getElementById("btn-sim-pose-rep");
 
 const btnStartAudio = document.getElementById("btn-start-audio");
 const btnStartVad = document.getElementById("btn-start-vad");
@@ -24,6 +32,7 @@ const btnSimTranscript = document.getElementById("btn-sim-transcript");
 const commandLog = document.getElementById("command-log");
 
 let activeVadOnlyMic = null;
+let simPoseTs = 1000;
 
 function appendLog(text) {
   const li = document.createElement("li");
@@ -33,6 +42,14 @@ function appendLog(text) {
   while (commandLog.children.length > 25) {
     commandLog.removeChild(commandLog.lastChild);
   }
+}
+
+function renderSessionState(state) {
+  sessionExerciseEl.textContent = state.exercise;
+  sessionStatusEl.textContent = state.status;
+  sessionRepsEl.textContent = String(state.reps);
+  sessionPhaseEl.textContent = state.phase;
+  sessionLastCmdEl.textContent = state.lastCommand ?? "-";
 }
 
 function updateMetrics(metrics) {
@@ -60,6 +77,10 @@ function setButtonsRunning(isRunning) {
   btnStopAudio.disabled = !isRunning;
 }
 
+const sessionManager = createSessionManager({ eventBus: bus });
+wireSessionBus({ eventBus: bus, sessionManager });
+renderSessionState(sessionManager.getState());
+
 const audioModule = createAudioModule({
   eventBus: bus,
   onStatus: ({ state, message }) => {
@@ -80,6 +101,14 @@ const audioModule = createAudioModule({
 
 bus.on(Events.COMMAND, ({ command, transcript }) => {
   appendLog(`Events.COMMAND -> ${command} (dari "${transcript}")`);
+});
+
+bus.on(Events.SESSION, (state) => {
+  renderSessionState(state);
+});
+
+bus.on(Events.REP, ({ exercise, count }) => {
+  appendLog(`Events.REP -> ${exercise} #${count}`);
 });
 
 btnStartAudio.addEventListener("click", async () => {
@@ -143,4 +172,29 @@ btnSimTranscript.addEventListener("click", () => {
   if (!text.trim()) return;
   audioModule.handleTranscript(text);
   simInput.value = "";
+});
+
+btnSimPoseRep.addEventListener("click", () => {
+  const { exercise } = sessionManager.getState();
+  const buildPose = (phaseKind, ts) => {
+    const p = emptyPoseResult(ts);
+    p.valid = true;
+    if (exercise === Exercise.SQUAT) {
+      const a = phaseKind === "active" ? 90 : 170;
+      p.angles.kneeL = a;
+      p.angles.kneeR = a;
+    } else if (exercise === Exercise.PUSHUP) {
+      const a = phaseKind === "active" ? 80 : 170;
+      p.angles.elbowL = a;
+      p.angles.elbowR = a;
+    } else {
+      p.features.feetApart = phaseKind === "active" ? 1.8 : 0.85;
+    }
+    return p;
+  };
+
+  for (const kind of ["rest", "active", "rest"]) {
+    simPoseTs += 500;
+    bus.emit(Events.POSE, buildPose(kind, simPoseTs));
+  }
 });

@@ -6,6 +6,16 @@ Catatan kronologis perubahan kode, penambahan fitur, konfigurasi, dan dokumentas
 
 ## 2026-12-04
 
+### Implementasi Fase 3: Integrasi Event Bus (`I2`)
+- **Bridge & Orkestrasi Event Bus**:
+  - Menambahkan [src/logic/sessionBridge.js](src/logic/sessionBridge.js) (`wireSessionBus`) dan mengekspornya melalui [src/logic/index.js](src/logic/index.js) untuk menghubungkan `Events.COMMAND`, `Events.POSE`, dan `Events.FLOW` (persiapan koordinasi `I3`) ke `SessionManager` melalui `bus`.
+- **Integrasi Aplikasi & Panel Status Web**:
+  - Memperbarui [src/main.js](src/main.js) dan [index.html](index.html) agar `AudioModule` dan `SessionManager` terhubung *end-to-end* lewat `bus`, lengkap dengan panel status sesi (`exercise`, `status`, `reps`, `phase`, `lastCommand`) serta tombol **Simulasi 1 Rep (Pose)** untuk menguji alur event tanpa menunggu `PoseModule` (`A7`).
+- **Pengujian & Verifikasi**:
+  - Menambahkan tes integrasi [tests/integrationAudioSession.test.js](tests/integrationAudioSession.test.js) yang memverifikasi alur penuh `AudioModule` -> `Events.COMMAND` -> `wireSessionBus` -> `SessionManager` -> `Events.SESSION` / `Events.REP` untuk seluruh 8 perintah suara.
+  - Verifikasi `npm test` (`vitest run`): 9 file test (37 test) lulus.
+  - Verifikasi `npm run build` (`vite build`): bundle produksi terbangun ke `dist/`.
+
 ### Implementasi Fase 2: State Machine Repetisi & Session (`B7` sampai `B12`)
 - **Konfigurasi ([src/core/config.js](src/core/config.js))**:
   - Menambahkan `CONFIG.exercises.minRepIntervalMs` (`400` ms) sebagai guard jeda minimum antar repetisi valid.

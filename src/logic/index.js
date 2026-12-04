@@ -27,3 +27,4 @@ export { PushupCounter } from "./pushupCounter.js";
 export { JumpingJackCounter } from "./jumpingJackCounter.js";
 export { createAudioFeedback } from "./audioFeedback.js";
 export { createSessionManager } from "./sessionManager.js";
+export { wireSessionBus } from "./sessionBridge.js";
