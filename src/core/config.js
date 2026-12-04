@@ -22,9 +22,17 @@ export const CONFIG = {
     sampleRate: 16000,
     frameMs: 30,
     vadHangoverMs: 300,
+    vadCalibrationFrames: 15, // ~450 ms awal untuk kalibrasi noise floor
+    vadMinRms: 0.015, // batas minimum RMS agar ruangan senyap tidak memicu suara
+    vadMultiplier: 2.5, // threshold adaptif = max(vadMinRms, noiseFloor * vadMultiplier)
+    vadPreRollFrames: 3, // jumlah frame sebelum speech_start yang ikut dikirim ke ASR
+    fuzzyMinSimilarity: 0.77, // skor minimum fuzzy match (tuning T2: tangkap "how money", tahan false positive)
+    commandCooldownMs: 800, // jeda anti duplikat perintah identik beruntun
+    modelUrl: "./models/vosk-model-small-en-us-0.15.tar.gz",
   },
   // Threshold awal (derajat) hanya tebakan, WAJIB dikalibrasi dengan video uji.
   exercises: {
+    minRepIntervalMs: 400, // jeda minimum antar repetisi valid (anti double counting)
     squat: { upAngle: 160, downAngle: 100 },
     pushup: { upAngle: 160, downAngle: 90 },
     jumpingJack: { openThreshold: 1.6, closedThreshold: 1.1 }, // rasio terhadap lebar bahu
