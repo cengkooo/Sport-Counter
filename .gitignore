@@ -5,3 +5,5 @@ dist/
 # Video uji berukuran besar: bagikan lewat Google Drive, jangan di-commit.
 data/videos/*
 !data/videos/.gitkeep
+exercise-counter/models
+exercise-counter/vendor
