@@ -36,6 +36,7 @@ export function createVoskEngine(options = {}) {
 
   let model = null;
   let recognizer = null;
+  let loadPromise = null;
   let grammarActive = false;
   let loadTimeMs = null;
   const resultListeners = new Set();
@@ -45,37 +46,47 @@ export function createVoskEngine(options = {}) {
     if (model && recognizer) {
       return { loadTimeMs, grammarActive };
     }
+    if (loadPromise) {
+      return loadPromise;
+    }
 
-    const resolvedUrl = resolveModelUrl(modelUrl);
-    const t0 = performance.now();
-    model = await createModelFn(resolvedUrl, logLevel);
-    loadTimeMs = Math.round(performance.now() - t0);
+    loadPromise = (async () => {
+      const resolvedUrl = resolveModelUrl(modelUrl);
+      const t0 = performance.now();
+      model = await createModelFn(resolvedUrl, logLevel);
+      loadTimeMs = Math.round(performance.now() - t0);
 
-    if (Array.isArray(grammar) && grammar.length > 0) {
-      try {
-        recognizer = new model.KaldiRecognizer(sampleRate, JSON.stringify(grammar));
-        grammarActive = true;
-      } catch {
-        // Fallback jika model tidak mendukung konfigurasi graf grammar dinamis.
+      if (Array.isArray(grammar) && grammar.length > 0) {
+        try {
+          recognizer = new model.KaldiRecognizer(sampleRate, JSON.stringify(grammar));
+          grammarActive = true;
+        } catch {
+          // Fallback jika model tidak mendukung konfigurasi graf grammar dinamis.
+          recognizer = new model.KaldiRecognizer(sampleRate);
+          grammarActive = false;
+        }
+      } else {
         recognizer = new model.KaldiRecognizer(sampleRate);
         grammarActive = false;
       }
-    } else {
-      recognizer = new model.KaldiRecognizer(sampleRate);
-      grammarActive = false;
-    }
 
-    recognizer.on("result", (message) => {
-      const text = message?.result?.text ?? "";
-      for (const fn of resultListeners) fn(text, message);
+      recognizer.on("result", (message) => {
+        const text = message?.result?.text ?? "";
+        for (const fn of resultListeners) fn(text, message);
+      });
+
+      recognizer.on("partialresult", (message) => {
+        const partial = message?.result?.partial ?? "";
+        for (const fn of partialListeners) fn(partial, message);
+      });
+
+      return { loadTimeMs, grammarActive };
+    })().catch((err) => {
+      loadPromise = null;
+      throw err;
     });
 
-    recognizer.on("partialresult", (message) => {
-      const partial = message?.result?.partial ?? "";
-      for (const fn of partialListeners) fn(partial, message);
-    });
-
-    return { loadTimeMs, grammarActive };
+    return loadPromise;
   }
 
   function acceptWaveformFloat(frame, rate = sampleRate) {
@@ -101,6 +112,9 @@ export function createVoskEngine(options = {}) {
   function dispose() {
     resultListeners.clear();
     partialListeners.clear();
+    loadPromise = null;
+    loadTimeMs = null;
+    grammarActive = false;
     if (recognizer) {
       try {
         recognizer.remove();

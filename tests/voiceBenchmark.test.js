@@ -24,18 +24,33 @@ const T2_COMMAND_MATRIX = [
     ],
   },
   {
+    command: Command.PAUSE,
+    utterances: [
+      "pause",
+      "Pause!",
+      "please pause",
+      "wait",
+      "please wait",
+      "hold",
+      "hold on",
+      "[unk] pause",
+      "pauze",
+      "paused",
+    ],
+  },
+  {
     command: Command.STOP,
     utterances: [
       "stop",
       "Stop.",
       "stop counting",
-      "pause",
-      "wait",
-      "hold",
+      "stop now",
       "please stop",
-      "[unk] pause",
+      "ok stop",
+      "[unk] stop",
       "stopp",
-      "please wait",
+      "stopp counting",
+      "stop workout",
     ],
   },
   {
@@ -161,8 +176,8 @@ function makeSineFrame(amplitude, length = 480) {
   return frame;
 }
 
-describe("Benchmark terstruktur T2: 8 perintah x 10 ucapan & false positive", () => {
-  it("mencapai akurasi 80/80 pada matriks 8 perintah x 10 variasi transkrip", () => {
+describe("Benchmark terstruktur T2: 9 perintah x 10 ucapan & false positive", () => {
+  it("mencapai akurasi 90/90 pada matriks 9 perintah x 10 variasi transkrip", () => {
     let total = 0;
     let correct = 0;
 
@@ -176,8 +191,8 @@ describe("Benchmark terstruktur T2: 8 perintah x 10 ucapan & false positive", ()
       }
     }
 
-    expect(total).toBe(80);
-    expect(correct).toBe(80);
+    expect(total).toBe(90);
+    expect(correct).toBe(90);
   });
 
   it("menolak seluruh 20 distractor / kata latar tanpa false positive", () => {

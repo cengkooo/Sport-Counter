@@ -175,7 +175,19 @@ btnSimTranscript.addEventListener("click", () => {
 });
 
 btnSimPoseRep.addEventListener("click", () => {
-  const { exercise } = sessionManager.getState();
+  const { exercise, calibrating } = sessionManager.getState();
+
+  if (exercise === Exercise.PUSHUP && calibrating) {
+    for (let i = 0; i < CONFIG.exercises.pushup.calibFrames; i += 1) {
+      simPoseTs += 33;
+      const calib = emptyPoseResult(simPoseTs);
+      calib.valid = true;
+      calib.features.noseY = 120;
+      calib.features.shoulderWidth = 100;
+      bus.emit(Events.POSE, calib);
+    }
+  }
+
   const buildPose = (phaseKind, ts) => {
     const p = emptyPoseResult(ts);
     p.valid = true;
@@ -184,11 +196,10 @@ btnSimPoseRep.addEventListener("click", () => {
       p.angles.kneeL = a;
       p.angles.kneeR = a;
     } else if (exercise === Exercise.PUSHUP) {
-      const a = phaseKind === "active" ? 80 : 170;
-      p.angles.elbowL = a;
-      p.angles.elbowR = a;
+      p.features.noseY = phaseKind === "active" ? 175 : 120;
+      p.features.shoulderWidth = 100;
     } else {
-      p.features.feetApart = phaseKind === "active" ? 1.8 : 0.85;
+      p.features.jumpingJackProgress = phaseKind === "active" ? 0.95 : 0.05;
     }
     return p;
   };

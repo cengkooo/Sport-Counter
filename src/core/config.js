@@ -47,9 +47,6 @@ export const CONFIG = {
       leaveDownAngle: 120,
     },
     pushup: {
-      // Field upAngle/downAngle dipertahankan sementara sampai Fase 2 memigrasi PushupCounter.
-      upAngle: 160,
-      downAngle: 90,
       calibFrames: 20,
       targetDepth: 0.5,
       alpha: 0.4,
@@ -59,9 +56,6 @@ export const CONFIG = {
       returnBelow: 0.65,
     },
     jumpingJack: {
-      // Field openThreshold/closedThreshold dipertahankan sementara sampai Fase 2 memigrasi JumpingJackCounter.
-      openThreshold: 1.6,
-      closedThreshold: 1.1,
       legLo: 0.7,
       legHi: 1.8,
       armLo: -0.7,

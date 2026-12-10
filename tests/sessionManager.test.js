@@ -17,16 +17,16 @@ function makeSquatPose(angle, ts) {
   return p;
 }
 
-function makePushupPose(angle, ts) {
+function makePushupPose(noseY, ts, shoulderWidth = 100) {
   const p = emptyPoseResult(ts);
   p.valid = true;
-  p.angles.elbowL = angle;
-  p.angles.elbowR = angle;
+  p.features.noseY = noseY;
+  p.features.shoulderWidth = shoulderWidth;
   return p;
 }
 
 describe("SessionManager & AudioFeedback (B12)", () => {
-  it("mengelola status IDLE/ACTIVE/PAUSED, menghitung repetisi saat ACTIVE, serta emit Events.SESSION & Events.REP", () => {
+  it("mengelola status IDLE/ACTIVE/PAUSED (PAUSE vs STOP), melanjutkan dengan START, dan emit Events", () => {
     const bus = createEventBus();
     const feedback = {
       playBeep: vi.fn(() => true),
@@ -52,35 +52,62 @@ describe("SessionManager & AudioFeedback (B12)", () => {
     expect(manager.getState().status).toBe(SessionStatus.ACTIVE);
     expect(feedback.speak).toHaveBeenCalledWith("Started");
 
-    // 1 repetisi penuh saat ACTIVE -> +1 rep, beep, dan Events.REP
-    manager.handlePose(makeSquatPose(170, 800));
-    manager.handlePose(makeSquatPose(90, 1100));
-    manager.handlePose(makeSquatPose(170, 1500));
+    // Gerakan setengah jalan -> notice incomplete, reps tetap 0
+    manager.handlePose(makeSquatPose(170, 750));
+    manager.handlePose(makeSquatPose(135, 800));
+    manager.handlePose(makeSquatPose(170, 850));
+    expect(manager.getState().reps).toBe(0);
+    expect(manager.getState().notice).toContain("kurang penuh");
+
+    // 1 repetisi penuh saat ACTIVE -> +1 rep, beep, notice bersih, dan Events.REP
+    manager.handlePose(makeSquatPose(170, 900));
+    manager.handlePose(makeSquatPose(90, 1200));
+    manager.handlePose(makeSquatPose(170, 1650));
     expect(manager.getState().reps).toBe(1);
+    expect(manager.getState().notice).toBeNull();
     expect(feedback.playBeep).toHaveBeenCalledTimes(1);
-    expect(repEvents).toEqual([{ exercise: Exercise.SQUAT, count: 1, ts: 1500 }]);
+    expect(repEvents).toEqual([{ exercise: Exercise.SQUAT, count: 1, ts: 1650 }]);
 
-    // Stop -> PAUSED, pose diabaikan
-    manager.handleCommand(Command.STOP);
+    // Pause -> PAUSED, pose diabaikan tetapi reps tetap 1
+    manager.handleCommand(Command.PAUSE);
     expect(manager.getState().status).toBe(SessionStatus.PAUSED);
+    expect(manager.getState().reps).toBe(1);
+    expect(feedback.speak).toHaveBeenLastCalledWith("Paused");
     manager.handlePose(makeSquatPose(90, 1800));
-    manager.handlePose(makeSquatPose(170, 2200));
+    manager.handlePose(makeSquatPose(170, 2250));
     expect(manager.getState().reps).toBe(1);
 
-    // Resume -> ACTIVE, howMany mengumumkan jumlah saat ini
+    // Mengucapkan START ("mulai") dari PAUSED melanjutkan sesi tanpa reset reps
+    manager.handleCommand(Command.START);
+    expect(manager.getState().status).toBe(SessionStatus.ACTIVE);
+    expect(manager.getState().reps).toBe(1);
+    expect(feedback.speak).toHaveBeenLastCalledWith("Resumed");
+
+    // Pause lalu Resume juga melanjutkan sesi
+    manager.handleCommand(Command.PAUSE);
     manager.handleCommand(Command.RESUME);
     expect(manager.getState().status).toBe(SessionStatus.ACTIVE);
     manager.handleCommand(Command.HOW_MANY);
     expect(feedback.speak).toHaveBeenLastCalledWith("1 repetition");
 
-    // Reset mengembalikan repetisi ke 0
+    // Reset mengembalikan repetisi ke 0 tanpa mengubah status ACTIVE
     manager.handleCommand(Command.RESET);
     expect(manager.getState().reps).toBe(0);
+    expect(manager.getState().status).toBe(SessionStatus.ACTIVE);
     expect(feedback.speak).toHaveBeenLastCalledWith("Reset to zero");
+
+    // Stop berhenti total -> IDLE dan reps kembali 0
+    manager.handlePose(makeSquatPose(90, 2400));
+    manager.handlePose(makeSquatPose(170, 2900));
+    expect(manager.getState().reps).toBe(1);
+    manager.handleCommand(Command.STOP);
+    expect(manager.getState().status).toBe(SessionStatus.IDLE);
+    expect(manager.getState().reps).toBe(0);
+    expect(feedback.speak).toHaveBeenLastCalledWith("Stopped");
     expect(sessionEvents.length).toBeGreaterThan(0);
   });
 
-  it("mengganti olahraga dan mereset hitungan lewat perintah switch*", () => {
+  it("mengganti olahraga dan menjalankan kalibrasi Push-up tampak depan", () => {
     const bus = createEventBus();
     const feedback = { playBeep: vi.fn(), speak: vi.fn() };
     const manager = createSessionManager({ eventBus: bus, feedback });
@@ -88,18 +115,30 @@ describe("SessionManager & AudioFeedback (B12)", () => {
     manager.handleCommand(Command.START);
     manager.handlePose(makeSquatPose(170, 0));
     manager.handlePose(makeSquatPose(90, 300));
-    manager.handlePose(makeSquatPose(170, 700));
+    manager.handlePose(makeSquatPose(170, 750));
     expect(manager.getState().reps).toBe(1);
 
     manager.handleCommand(Command.SWITCH_PUSHUP);
     expect(manager.getState().exercise).toBe(Exercise.PUSHUP);
     expect(manager.getState().reps).toBe(0);
-    expect(manager.getState().phase).toBe("UP");
+    expect(manager.getState().phase).toBe("CALIBRATING");
+    expect(manager.getState().calibrating).toBe(true);
     expect(feedback.speak).toHaveBeenLastCalledWith("Switched to push up");
 
-    manager.handlePose(makePushupPose(170, 1000));
-    manager.handlePose(makePushupPose(80, 1300));
-    manager.handlePose(makePushupPose(170, 1700));
+    // 20 frame kalibrasi posisi atas (noseY=120, shoulderWidth=100)
+    for (let i = 0; i < 20; i += 1) {
+      manager.handlePose(makePushupPose(120, 1000 + i * 33));
+    }
+    expect(manager.getState().calibrating).toBe(false);
+    expect(manager.getState().phase).toBe("UP");
+
+    // Turun hidung ke 175 px -> naik kembali ke 120 px (perlu beberapa frame EMA)
+    for (let i = 0; i < 6; i += 1) {
+      manager.handlePose(makePushupPose(175, 2000 + i * 33));
+    }
+    for (let i = 0; i < 8; i += 1) {
+      manager.handlePose(makePushupPose(120, 2500 + i * 33));
+    }
     expect(manager.getState().reps).toBe(1);
 
     manager.handleCommand(Command.SWITCH_JUMPING_JACK);

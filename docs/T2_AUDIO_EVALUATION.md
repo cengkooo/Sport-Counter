@@ -6,7 +6,7 @@ Dokumen ini mencatat hasil benchmark terstruktur otomatis (`tests/voiceBenchmark
 
 ## 1. Temuan & Tuning dari Benchmark Otomatis
 
-Selama penyusunan matriks uji **8 perintah x 10 variasi transkrip** (`80` ucapan) dan `20` frasa *distractor*, ditemukan tiga kasus batas yang langsung diperbaiki:
+Selama penyusunan matriks uji **9 perintah x 10 variasi transkrip** (`90` ucapan) dan `20` frasa *distractor*, ditemukan tiga kasus batas yang langsung diperbaiki:
 
 1. **False positive `"clean"` -> `Command.RESET`**:
    - Sebelumnya daftar frasa `Command.RESET` memuat `"clear"`, sehingga kata latar `"clean"` memiliki skor kemiripan `0.80` terhadap `"clear"`.
@@ -24,7 +24,7 @@ Selama penyusunan matriks uji **8 perintah x 10 variasi transkrip** (`80` ucapan
 
 | Pengujian | Cakupan | Hasil Teramati | Catatan |
 |---|---|---:|---|
-| Matriks variasi perintah (`8 x 10`) | 80 ucapan (exact, tanda baca, `[unk]`, salah eja ringan) | 80 / 80 (100%) | Uji otomatis transkrip di Node |
+| Matriks variasi perintah (`9 x 10`) | 90 ucapan (exact, tanda baca, `[unk]`, salah eja ringan) | 90 / 90 (100%) | Uji otomatis transkrip di Node |
 | Uji *distractor* / kata latar | 20 frasa non-perintah (`"hello"`, `"what"`, `"clean"`, `"switch"`, dll.) | 0 / 20 *false positive* | Seluruh *distractor* mengembalikan `null` |
 | Gerbang VAD tenang vs berisik | Simulasi frame noise (`0.006` & `0.056`) + jitter + speech | 0 frame noise tembus; 100% speech tembus | Uji VAD + `AudioModule` di Node |
 
@@ -38,6 +38,7 @@ Selama penyusunan matriks uji **8 perintah x 10 variasi transkrip** (`80` ucapan
 | Perintah | Target `Command` | Ruangan Tenang (Benar / 10) | Ruangan Berisik (Benar / 10) | False Positive | Sering Tertukar Dengan |
 |---|---|---:|---:|---:|---|
 | `"start"` | `start` | `/10` | `/10` | | |
+| `"pause"` | `pause` | `/10` | `/10` | | |
 | `"stop"` | `stop` | `/10` | `/10` | | |
 | `"resume"` | `resume` | `/10` | `/10` | | |
 | `"reset"` | `reset` | `/10` | `/10` | | |
@@ -45,4 +46,4 @@ Selama penyusunan matriks uji **8 perintah x 10 variasi transkrip** (`80` ucapan
 | `"switch squat"` | `switchSquat` | `/10` | `/10` | | |
 | `"switch push up"` | `switchPushup` | `/10` | `/10` | | |
 | `"switch jumping jack"` | `switchJumpingJack` | `/10` | `/10` | | |
-| **Total / Rata-rata** | **8 perintah** | **`/80`** | **`/80`** | | |
+| **Total / Rata-rata** | **9 perintah** | **`/90`** | **`/90`** | | |

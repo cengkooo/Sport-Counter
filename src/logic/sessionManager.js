@@ -21,6 +21,8 @@ const SWITCH_COMMAND_TO_EXERCISE = Object.freeze({
   [Command.SWITCH_JUMPING_JACK]: Exercise.JUMPING_JACK,
 });
 
+const CALIBRATION_NOTICE = "Tahan posisi atas (lengan lurus) untuk kalibrasi.";
+
 /**
  * Pengelola sesi latihan (IDLE / ACTIVE / PAUSED), perpindahan olahraga,
  * pembaruan repetisi via counter aktif, serta feedback audio (beep + speechSynthesis).
@@ -39,7 +41,19 @@ export function createSessionManager(options = {}) {
 
   const state = initialSessionState();
   let counter = counterFactory(state.exercise);
-  state.phase = counter.phase;
+
+  function syncFromCounter(nextNotice) {
+    state.reps = counter.reps;
+    state.phase = counter.phase;
+    state.calibrating = counter.isCalibrating?.() ?? false;
+    state.calibrationProgress =
+      counter.getCalibrationProgress?.() ?? (state.calibrating ? 0 : 100);
+    if (nextNotice !== undefined) {
+      state.notice = nextNotice;
+    }
+  }
+
+  syncFromCounter(null);
 
   function getState() {
     return { ...state };
@@ -52,14 +66,16 @@ export function createSessionManager(options = {}) {
   function switchExercise(nextExercise) {
     state.exercise = nextExercise;
     counter = counterFactory(nextExercise);
-    state.reps = 0;
-    state.phase = counter.phase;
+    const calibratingNow = counter.isCalibrating?.() ?? false;
+    const nextNotice =
+      calibratingNow && state.status === SessionStatus.ACTIVE ? CALIBRATION_NOTICE : null;
+    syncFromCounter(nextNotice);
     emitSession();
     feedback.speak(`Switched to ${EXERCISE_SPOKEN_NAME[nextExercise] ?? nextExercise}`);
   }
 
   /**
-   * Tangani perintah suara (baik objek payload Events.COMMAND maupun string Command langsung).
+   * Tangani perintah suara maupun tombol UI lewat satu pintu.
    * @param {{ command: string, transcript?: string, ts?: number } | string} payload
    */
   function handleCommand(payload) {
@@ -77,44 +93,66 @@ export function createSessionManager(options = {}) {
       case Command.START:
         if (state.status === SessionStatus.IDLE) {
           counter.reset();
-          state.reps = 0;
-          state.phase = counter.phase;
           state.status = SessionStatus.ACTIVE;
+          const calibratingNow = counter.isCalibrating?.() ?? false;
+          syncFromCounter(calibratingNow ? CALIBRATION_NOTICE : null);
           emitSession();
           feedback.speak("Started");
         } else if (state.status === SessionStatus.PAUSED) {
           state.status = SessionStatus.ACTIVE;
+          state.notice = null;
           emitSession();
           feedback.speak("Resumed");
+        } else {
+          emitSession();
+        }
+        break;
+
+      case Command.PAUSE:
+        if (state.status === SessionStatus.ACTIVE) {
+          state.status = SessionStatus.PAUSED;
+          state.notice = "Sesi dijeda. Ucapkan 'start' atau 'resume' untuk lanjut.";
+          emitSession();
+          feedback.speak("Paused");
+        } else {
+          state.notice = "Tidak ada sesi yang sedang berjalan.";
+          emitSession();
+        }
+        break;
+
+      case Command.RESUME:
+        if (state.status === SessionStatus.PAUSED) {
+          state.status = SessionStatus.ACTIVE;
+          state.notice = null;
+          emitSession();
+          feedback.speak("Resumed");
+        } else if (state.status === SessionStatus.IDLE) {
+          state.notice = "Sesi belum dimulai. Ucapkan 'start' untuk mulai.";
+          emitSession();
         } else {
           emitSession();
         }
         break;
 
       case Command.STOP:
-        if (state.status === SessionStatus.ACTIVE) {
-          state.status = SessionStatus.PAUSED;
+        if (
+          state.status === SessionStatus.ACTIVE ||
+          state.status === SessionStatus.PAUSED
+        ) {
+          counter.reset();
+          state.status = SessionStatus.IDLE;
+          syncFromCounter("Sesi dihentikan.");
           emitSession();
-          feedback.speak("Paused");
+          feedback.speak("Stopped");
         } else {
-          emitSession();
-        }
-        break;
-
-      case Command.RESUME:
-        if (state.status !== SessionStatus.ACTIVE) {
-          state.status = SessionStatus.ACTIVE;
-          emitSession();
-          feedback.speak("Resumed");
-        } else {
+          state.notice = "Sesi sudah berhenti.";
           emitSession();
         }
         break;
 
       case Command.RESET:
         counter.reset();
-        state.reps = 0;
-        state.phase = counter.phase;
+        syncFromCounter("Hitungan di-reset.");
         emitSession();
         feedback.speak("Reset to zero");
         break;
@@ -145,9 +183,38 @@ export function createSessionManager(options = {}) {
     }
 
     const res = counter.update(poseResult, flowResult);
-    if (res.phaseChanged || res.repAdded) {
+    const nextCalibrating = Boolean(res.calibrating);
+    const nextCalibProgress = Number.isFinite(res.calibrationProgress)
+      ? res.calibrationProgress
+      : nextCalibrating
+        ? 0
+        : 100;
+
+    let nextNotice = state.notice;
+    if (res.repAdded) {
+      nextNotice = null;
+    } else if (res.incomplete) {
+      nextNotice = "Gerakan kurang penuh, tidak dihitung.";
+    } else if (nextCalibrating) {
+      nextNotice = CALIBRATION_NOTICE;
+    } else if (state.calibrating && !nextCalibrating) {
+      nextNotice = "Kalibrasi selesai. Silakan mulai gerakan.";
+    }
+
+    const changed =
+      res.phaseChanged ||
+      res.repAdded ||
+      res.incomplete ||
+      nextCalibrating !== state.calibrating ||
+      nextCalibProgress !== state.calibrationProgress ||
+      nextNotice !== state.notice;
+
+    if (changed) {
       state.phase = res.phase;
       state.reps = res.reps;
+      state.calibrating = nextCalibrating;
+      state.calibrationProgress = nextCalibProgress;
+      state.notice = nextNotice;
 
       if (res.repAdded) {
         feedback.playBeep();
@@ -168,10 +235,9 @@ export function createSessionManager(options = {}) {
     const initial = initialSessionState();
     state.exercise = initial.exercise;
     state.status = initial.status;
-    state.reps = initial.reps;
     state.lastCommand = initial.lastCommand;
     counter = counterFactory(state.exercise);
-    state.phase = counter.phase;
+    syncFromCounter(null);
     emitSession();
   }
 

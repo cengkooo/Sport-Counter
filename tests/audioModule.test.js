@@ -172,4 +172,20 @@ describe("AudioModule & event bus integration (B6)", () => {
     await expect(modelErr.audio.start()).rejects.toThrow(/Model 404/);
     expect(modelErr.statuses.at(-1)?.state).toBe("error");
   });
+
+  it("mendukung preload background tanpa memuat ulang dan mempertahankan engine saat stop", async () => {
+    const h = createFakeHarness();
+
+    await Promise.all([h.audio.preload(), h.audio.preload()]);
+    expect(h.engine.load).toHaveBeenCalledTimes(1);
+
+    await h.audio.start();
+    expect(h.engine.load).toHaveBeenCalledTimes(1);
+
+    await h.audio.stop();
+    expect(h.engine.dispose).not.toHaveBeenCalled();
+
+    await h.audio.start();
+    expect(h.engine.load).toHaveBeenCalledTimes(1);
+  });
 });

@@ -64,8 +64,12 @@ const COMMAND_DEFINITIONS = [
     phrases: ["reset count", "reset reps", "reset", "restart", "zero"],
   },
   {
+    command: Command.PAUSE,
+    phrases: ["pause", "hold", "wait"],
+  },
+  {
     command: Command.STOP,
-    phrases: ["stop counting", "stop", "pause", "hold", "wait"],
+    phrases: ["stop counting", "stop"],
   },
   {
     command: Command.START,

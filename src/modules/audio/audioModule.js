@@ -46,6 +46,9 @@ export function createAudioModule(options = {}) {
 
   let mic = null;
   let running = false;
+  let modelLoaded = false;
+  let preloadPromise = null;
+  let lastLoadStats = null;
   let engineSubscribed = false;
   let preRoll = [];
   let lastCommand = null;
@@ -53,6 +56,33 @@ export function createAudioModule(options = {}) {
 
   function emitStatus(state, message, detail) {
     options.onStatus?.({ state, message, detail });
+  }
+
+  /**
+   * Muat model Vosk (dapat dipanggil lebih awal di latar belakang sebelum mic dinyalakan).
+   * Aman dipanggil berulang kali: membagi satu Promise yang sama.
+   */
+  async function preload() {
+    if (modelLoaded && lastLoadStats) {
+      return lastLoadStats;
+    }
+    if (!preloadPromise) {
+      emitStatus("loading_model", "Memuat model suara Vosk...");
+      preloadPromise = engine
+        .load()
+        .then((stats) => {
+          modelLoaded = true;
+          lastLoadStats = stats;
+          emitStatus("model_ready", "Model Vosk siap.", stats);
+          return stats;
+        })
+        .catch((err) => {
+          preloadPromise = null;
+          modelLoaded = false;
+          throw err;
+        });
+    }
+    return preloadPromise;
   }
 
   function handleTranscript(rawTranscript, ts = now()) {
@@ -133,9 +163,7 @@ export function createAudioModule(options = {}) {
     if (running) return engine.getStats();
 
     try {
-      emitStatus("loading_model", "Memuat model suara Vosk...");
-      const stats = await engine.load();
-      emitStatus("model_ready", "Model Vosk siap.", stats);
+      const stats = await preload();
 
       if (!engineSubscribed) {
         engine.onResult((text) => {
@@ -180,6 +208,9 @@ export function createAudioModule(options = {}) {
     await stop();
     engine.dispose();
     engineSubscribed = false;
+    modelLoaded = false;
+    preloadPromise = null;
+    lastLoadStats = null;
     emitStatus("disposed", "Modul audio dibersihkan.");
   }
 
@@ -188,6 +219,7 @@ export function createAudioModule(options = {}) {
   }
 
   return {
+    preload,
     start,
     stop,
     dispose,
