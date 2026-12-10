@@ -39,6 +39,36 @@ npm run build   # memeriksa build produksi ke dist/
 
 ---
 
+## 2026-12-10
+
+### Pembaruan Modul Pose & Mode Olahraga oleh Rekan Tim (`lucyber99`)
+Rekan tim (`Orang A`) mendorong tiga commit ke branch `main` (`e10bc65`, `32f6756`, `fb5cf0a`) yang membangun prototipe aplikasi web deteksi pose dan penghitung repetisi mandiri di folder `exercise-counter/` (terpisah dari root proyek Vite `src/`).
+
+- **Setup MediaPipe Pose & Kamera (`e10bc65`)**:
+  - Menambahkan halaman dan skrip utama [exercise-counter/index.html](exercise-counter/index.html) serta [exercise-counter/js/main.js](exercise-counter/js/main.js) untuk mengakses kamera (`640x480`), menjalankan MediaPipe `PoseLandmarker` (`runningMode: "VIDEO"`, `numPoses: 1`, delegate `GPU` dengan *fallback* `CPU`), menggambar kerangka landmark ke `<canvas>`, menghitung FPS, dan menampilkan panel debugging sudut sendi (siku kiri/kanan dan lutut kiri/kanan).
+  - Menambahkan fungsi geometri sudut sendi di [exercise-counter/js/geometry.js](exercise-counter/js/geometry.js) (`LM`, `angleDeg`, `jointAngle` dengan konversi koordinat ke piksel dan batas `minVis = 0.5`) serta penghalus *Exponential Moving Average* di [exercise-counter/js/smoothing.js](exercise-counter/js/smoothing.js) (`Smoother`, default `alpha = 0.3`, `maxMissing = 5`).
+  - Menyertakan aset lokal MediaPipe agar berjalan offline pada `exercise-counter/models/pose_landmarker_lite.task` dan `exercise-counter/vendor/` (`vision_bundle.mjs` serta berkas WASM).
+  - Menambahkan berkas placeholder `exercise-counter/css/style.css`, `exercise-counter/js/draw.js`, dan `exercise-counter/js/pose.js`.
+
+- **Pembaruan `.gitignore` (`32f6756`)**:
+  - Menambahkan `exercise-counter/models` dan `exercise-counter/vendor` ke [.gitignore](.gitignore). Karena berkas di kedua folder tersebut sudah terlanjur masuk pada commit `e10bc65`, berkasnya masih tercatat di riwayat Git sampai dilepas dari indeks (`git rm --cached`).
+
+- **Penambahan 2 Mode Olahraga & Pengelola Sesi (`fb5cf0a`)**:
+  - Menambahkan penghitung Squat berbasis sudut lutut di [exercise-counter/js/counter.js](exercise-counter/js/counter.js) (`SQUAT_THRESHOLDS`, `Phase`, `SquatCounter`) dengan 4 fase (`STANDING`, `DOWN`, `BOTTOM`, `UP`), hysteresis dua threshold, dan deteksi repetisi tidak penuh (`event: "INCOMPLETE"`).
+  - Menambahkan penghitung siklus umum berbasis progres `0..1` di [exercise-counter/js/cycle.js](exercise-counter/js/cycle.js) (`CYCLE_CONFIG`, `CyclePhase`, `CycleCounter`) dengan fase `REST`, `OUT`, `PEAK`, `BACK`.
+  - Menambahkan definisi tiga gerakan di [exercise-counter/js/exercises.js](exercise-counter/js/exercises.js) (`EXERCISE_FACTORIES`):
+    - **Squat** (`createSquat`): memakai rata-rata sudut lutut kiri/kanan lewat `SquatCounter`.
+    - **Push-up** (`createPushUp`, `PUSHUP_CONFIG`): mengukur turunnya hidung relatif terhadap lebar bahu setelah kalibrasi posisi atas selama 20 frame (`calibFrames: 20`, `targetDepth: 0.5`) lewat `CycleCounter`.
+    - **Jumping Jack** (`createJumpingJack`, `JJ_CONFIG`, `jumpingJackProgress`): menggabungkan rasio bukaan kaki terhadap lebar bahu (`legLo: 0.7`, `legHi: 1.8`) dan tinggi pergelangan tangan terhadap panjang torso (`armLo: -0.7`, `armHi: 0.6`) lewat `CycleCounter`.
+  - Menambahkan manajemen status sesi di [exercise-counter/js/session.js](exercise-counter/js/session.js) (`State`: `SELECT`, `READY`, `RUNNING`, `PAUSED`; `Session.can()`, `Session.dispatch()`).
+  - Memperbarui [exercise-counter/index.html](exercise-counter/index.html) dan [exercise-counter/js/main.js](exercise-counter/js/main.js) dengan tombol pilih olahraga, tombol kontrol sesi (`Mulai`, `Pause`, `Lanjut`, `Reset`, `Berhenti`), tampilan repetisi/fase/metrik, serta pintu perintah `window.command(cmd, arg)` untuk tombol UI dan integrasi perintah suara nanti.
+
+- **Status Integrasi (`exercise-counter/` vs `src/`)**:
+  - Direktori `src/modules/pose/`, `src/modules/flow/`, dan `src/ui/` pada proyek Vite utama masih kosong (`.gitkeep`), karena implementasi Orang A saat ini berjalan mandiri di `exercise-counter/`.
+  - Untuk integrasi penuh (`I1` dan `I2`), perlu disepakati apakah pipeline `PoseLandmarker` + `geometry.js` + `smoothing.js` di `exercise-counter/` dipindahkan ke `src/modules/pose/` agar memancarkan `Events.POSE` ke `bus`, atau `AudioModule` di `src/modules/audio/` dihubungkan ke `window.command` pada `exercise-counter/`.
+
+---
+
 ## 2026-12-04
 
 ### Daftar Todo Belum Terchecklist di [todolistaudio.md](todolistaudio.md) & Alasannya
