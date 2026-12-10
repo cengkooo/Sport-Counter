@@ -41,17 +41,20 @@ describe("RepCounter dasar (B7)", () => {
   it("tidak menghitung gerakan setengah jalan atau frame tidak valid", () => {
     const counter = new SquatCounter();
 
-    // Berdiri -> turun setengah (125°) -> berdiri lagi -> 0 rep
+    // Berdiri -> turun setengah (125°) -> berdiri lagi -> 0 rep dan flag incomplete=true
     const halfSquat = [170, 140, 125, 145, 170];
+    let sawIncomplete = false;
     halfSquat.forEach((angle, i) => {
       const p = emptyPoseResult(i * 100);
       p.valid = true;
       p.angles.kneeL = angle;
       p.angles.kneeR = angle;
-      counter.update(p);
+      const out = counter.update(p);
+      if (out.incomplete) sawIncomplete = true;
     });
     expect(counter.reps).toBe(0);
     expect(counter.phase).toBe("UP");
+    expect(sawIncomplete).toBe(true);
 
     // Frame valid=false di tengah rep tidak mereset progres rep
     const seq = [
@@ -123,31 +126,66 @@ describe("Aturan Squat, Push-up, dan Jumping Jack + Uji Sinus & Jitter (B8-B11)"
     expect(counter.phase).toBe("UP");
   });
 
-  it("menghitung tepat 4 repetisi Push-up dengan satu sisi siku null (kamera samping)", () => {
-    const counter = new PushupCounter();
-    const series = generateSineSeries(4, 30, 175, 80, 33);
+  it("mengkalibrasi 20 frame posisi atas lalu menghitung tepat 4 repetisi Push-up tampak depan", () => {
+    const counter = new PushupCounter({ alpha: 1 });
+    expect(counter.isCalibrating()).toBe(true);
+    expect(counter.phase).toBe("CALIBRATING");
 
-    for (const { value, ts } of series) {
-      const p = emptyPoseResult(ts);
+    for (let i = 0; i < 20; i += 1) {
+      const p = emptyPoseResult(i * 33);
       p.valid = true;
-      p.angles.elbowL = value;
-      p.angles.elbowR = null; // sisi jauh tertutup kamera samping
+      p.features.noseY = 120;
+      p.features.shoulderWidth = 100;
+      const res = counter.update(p);
+      if (i < 19) {
+        expect(res.calibrating).toBe(true);
+      } else {
+        expect(res.calibrating).toBe(false);
+        expect(res.phase).toBe("UP");
+      }
+    }
+
+    const series = generateSineSeries(4, 30, 120, 175, 33);
+    for (const { value, ts } of series) {
+      const p = emptyPoseResult(1000 + ts);
+      p.valid = true;
+      p.features.noseY = value;
+      p.features.shoulderWidth = 100;
       counter.update(p);
     }
 
     expect(counter.reps).toBe(4);
     expect(counter.phase).toBe("UP");
+
+    counter.reset();
+    expect(counter.isCalibrating()).toBe(true);
+    expect(counter.reps).toBe(0);
   });
 
-  it("menghitung tepat 6 repetisi Jumping Jack pada sinyal sinus sintetis", () => {
+  it("menghitung tepat 6 repetisi Jumping Jack gabungan dan menolak jika tangan diam", () => {
     const counter = new JumpingJackCounter();
-    const series = generateSineSeries(6, 30, 0.8, 1.85, 33);
 
-    for (const { value, ts } of series) {
-      const p = emptyPoseResult(ts);
+    // Kaki terbuka lebar tapi tangan masih di bawah -> progres ~0.5 (< peakAbove 0.80) -> tidak dihitung
+    const legsOnly = [
+      { feetApart: 0.7, handsToHead: -0.7, ts: 0 },
+      { feetApart: 1.9, handsToHead: -0.7, ts: 300 },
+      { feetApart: 0.7, handsToHead: -0.7, ts: 800 },
+    ];
+    for (const item of legsOnly) {
+      const p = emptyPoseResult(item.ts);
       p.valid = true;
-      p.features.feetApart = value;
-      p.features.handsToHead = value;
+      p.features.feetApart = item.feetApart;
+      p.features.handsToHead = item.handsToHead;
+      counter.update(p);
+    }
+    expect(counter.reps).toBe(0);
+
+    // Kaki + tangan bergerak penuh -> 6 repetisi
+    const series = generateSineSeries(6, 30, 0.05, 0.95, 33);
+    for (const { value, ts } of series) {
+      const p = emptyPoseResult(2000 + ts);
+      p.valid = true;
+      p.features.jumpingJackProgress = value;
       counter.update(p);
     }
 
@@ -155,9 +193,18 @@ describe("Aturan Squat, Push-up, dan Jumping Jack + Uji Sinus & Jitter (B8-B11)"
     expect(counter.phase).toBe("CLOSED");
   });
 
-  it("tahan jitter di sekitar threshold atas maupun bawah tanpa double counting", () => {
+  it("tahan jitter di sekitar threshold atas/bawah dengan hysteresis 4-titik tanpa double counting", () => {
     const squat = new SquatCounter();
-    // Jitter di sekitar 160° (rest) lalu turun dengan jitter di sekitar 100° (active) lalu naik + jitter di 160°
+    // Jitter di 155°-162° tidak boleh memicu GOING_DOWN karena leaveUpAngle = 150°
+    for (const [idx, angle] of [165, 159, 155, 161, 154].entries()) {
+      const p = emptyPoseResult(idx * 50);
+      p.valid = true;
+      p.angles.kneeL = angle;
+      p.angles.kneeR = angle;
+      squat.update(p);
+      expect(squat.phase).toBe("UP");
+    }
+
     const noisyAngles = [
       165, 159, 161, 158, 162,
       130, 102, 98, 103, 97, 101, 99,
@@ -165,7 +212,7 @@ describe("Aturan Squat, Push-up, dan Jumping Jack + Uji Sinus & Jitter (B8-B11)"
     ];
 
     noisyAngles.forEach((angle, i) => {
-      const p = emptyPoseResult(i * 120);
+      const p = emptyPoseResult(1000 + i * 120);
       p.valid = true;
       p.angles.kneeL = angle;
       p.angles.kneeR = angle;
@@ -174,15 +221,15 @@ describe("Aturan Squat, Push-up, dan Jumping Jack + Uji Sinus & Jitter (B8-B11)"
     expect(squat.reps).toBe(1);
 
     const jj = new JumpingJackCounter();
-    const noisyRatio = [
-      0.9, 1.12, 1.08, 1.15, 1.05,
-      1.4, 1.62, 1.58, 1.65, 1.59, 1.63,
-      1.3, 1.09, 1.12, 1.07, 1.0,
+    const noisyProgress = [
+      0.05, 0.2, 0.14, 0.25, 0.1,
+      0.5, 0.82, 0.75, 0.85, 0.72, 0.83,
+      0.4, 0.14, 0.2, 0.12, 0.05,
     ];
-    noisyRatio.forEach((ratio, i) => {
+    noisyProgress.forEach((prog, i) => {
       const p = emptyPoseResult(i * 120);
       p.valid = true;
-      p.features.feetApart = ratio;
+      p.features.jumpingJackProgress = prog;
       jj.update(p);
     });
     expect(jj.reps).toBe(1);

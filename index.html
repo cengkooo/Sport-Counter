@@ -4,189 +4,212 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Exercise Repetition Counter</title>
-    <style>
-      :root {
-        color-scheme: light dark;
-        font-family: Arial, Helvetica, sans-serif;
-      }
-      body {
-        margin: 0;
-        padding: 1.5rem;
-        max-width: 52rem;
-        line-height: 1.5;
-      }
-      code {
-        font-family: ui-monospace, Menlo, monospace;
-      }
-      .card {
-        border: 1px solid #8884;
-        border-radius: 8px;
-        padding: 1rem 1.25rem;
-        margin-top: 1rem;
-      }
-      .row {
-        display: flex;
-        flex-wrap: wrap;
-        gap: 0.5rem;
-        align-items: center;
-      }
-      button {
-        padding: 0.5rem 0.9rem;
-        border-radius: 6px;
-        border: 1px solid #8886;
-        cursor: pointer;
-        font-size: 0.95rem;
-      }
-      button:disabled {
-        opacity: 0.5;
-        cursor: not-allowed;
-      }
-      .meter-wrap {
-        height: 12px;
-        background: #8883;
-        border-radius: 999px;
-        overflow: hidden;
-        margin: 0.5rem 0;
-      }
-      .meter-bar {
-        height: 100%;
-        width: 0%;
-        background: #22c55e;
-        transition: width 60ms linear;
-      }
-      .badge {
-        display: inline-block;
-        padding: 0.15rem 0.55rem;
-        border-radius: 999px;
-        font-size: 0.8rem;
-        border: 1px solid #8885;
-      }
-      .badge-speaking {
-        background: #16a34a33;
-        border-color: #16a34a;
-      }
-      .badge-error {
-        background: #dc262633;
-        border-color: #dc2626;
-      }
-      ul.log {
-        list-style: none;
-        padding: 0;
-        margin: 0.5rem 0 0;
-        max-height: 14rem;
-        overflow-y: auto;
-        font-family: ui-monospace, Menlo, monospace;
-        font-size: 0.85rem;
-      }
-      ul.log li {
-        padding: 0.25rem 0;
-        border-bottom: 1px solid #8882;
-      }
-      .status-grid {
-        display: grid;
-        grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
-        gap: 0.75rem;
-        margin: 0.75rem 0;
-      }
-      .stat-box {
-        border: 1px solid #8883;
-        border-radius: 6px;
-        padding: 0.6rem 0.75rem;
-      }
-      .stat-label {
-        font-size: 0.78rem;
-        opacity: 0.75;
-      }
-      .stat-value {
-        font-size: 1.15rem;
-        font-weight: 700;
-        margin-top: 0.15rem;
-      }
-    </style>
+    <!-- TODO(security): Pada hosting statis GitHub Pages, header HTTP seperti X-Frame-Options
+         tidak dapat dikirim dari server aplikasi. Jika CSP meta ditambahkan, wajib mengizinkan
+         'wasm-unsafe-eval' untuk MediaPipe/Vosk WASM dan worker-src 'self' blob: untuk vosk-browser. -->
   </head>
   <body>
-    <h1>Exercise Repetition Counter</h1>
-    <p id="status">Memuat...</p>
+    <main class="app-shell">
+      <header class="app-header">
+        <h1>Exercise Repetition Counter</h1>
+        <p id="app-status" class="subtitle">Memuat aplikasi...</p>
+      </header>
 
-    <section class="card" aria-label="Panel Status Sesi & Integrasi">
-      <h2>Status Sesi Olahraga (Integrasi Audio + Logic)</h2>
-      <div class="status-grid">
-        <div class="stat-box">
-          <div class="stat-label">Olahraga Aktif</div>
-          <div id="session-exercise" class="stat-value">squat</div>
-        </div>
-        <div class="stat-box">
-          <div class="stat-label">Status Sesi</div>
-          <div id="session-status" class="stat-value">IDLE</div>
-        </div>
-        <div class="stat-box">
-          <div class="stat-label">Repetisi</div>
-          <div id="session-reps" class="stat-value">0</div>
-        </div>
-        <div class="stat-box">
-          <div class="stat-label">Fase Gerakan</div>
-          <div id="session-phase" class="stat-value">UP</div>
-        </div>
-        <div class="stat-box">
-          <div class="stat-label">Perintah Terakhir</div>
-          <div id="session-last-cmd" class="stat-value">-</div>
+      <div class="layout">
+        <section class="card" aria-label="Kamera &amp; Deteksi Pose">
+          <div class="row" style="justify-content: space-between; margin-bottom: 10px">
+            <h2 style="margin: 0">Kamera &amp; Pose</h2>
+            <div class="row">
+              <button id="btn-start-camera" class="primary" type="button">Nyalakan Kamera</button>
+              <button id="btn-stop-camera" class="danger" type="button" disabled>Hentikan Kamera</button>
+              <button id="btn-upload-video" type="button">Uji Video (I4)</button>
+              <input
+                id="input-video-file"
+                type="file"
+                accept="video/mp4,video/webm,video/quicktime"
+                class="hidden"
+                aria-label="Pilih video uji lokal"
+              />
+            </div>
+          </div>
+
+          <div id="stage-container" class="stage">
+            <video id="video" playsinline muted></video>
+            <canvas id="flow-overlay"></canvas>
+            <canvas id="overlay"></canvas>
+          </div>
+
+          <div class="status-bar">
+            <span id="pose-status" class="status-warn">Kamera belum dinyalakan.</span>
+            <div class="row" style="gap: 6px">
+              <span id="flow-badge" class="badge">Flow: Menunggu</span>
+              <span id="pose-fps" class="fps">- FPS</span>
+            </div>
+          </div>
+
+          <div id="video-bar" class="video-bar hidden">
+            <div class="row" style="justify-content: space-between">
+              <span class="stat-label">Video uji: <strong id="video-filename">-</strong></span>
+              <span id="video-time" class="fps">00:00 / 00:00</span>
+            </div>
+            <div class="row" style="margin-top: 8px">
+              <button id="btn-video-play" class="primary" type="button">Putar</button>
+              <button id="btn-video-replay" type="button">Ulang</button>
+              <button id="btn-video-close" class="danger" type="button">Tutup Video</button>
+              <label class="inline-field">
+                <span>GT (T3):</span>
+                <input id="input-gt-reps" type="number" min="0" step="1" placeholder="mis. 10" />
+              </label>
+              <span id="video-eval-text" class="stat-label">-</span>
+            </div>
+          </div>
+
+          <div class="row toggle-row">
+            <label class="toggle-item">
+              <input id="chk-flow-overlay" type="checkbox" checked />
+              <span>Visualisasi Flow (A11)</span>
+            </label>
+            <label class="toggle-item">
+              <input id="chk-flow-validation" type="checkbox" checked />
+              <span>Validasi Pose+Flow (I3)</span>
+            </label>
+            <label class="toggle-item">
+              <input id="chk-light-mode" type="checkbox" />
+              <span>Mode Ringan (R2)</span>
+            </label>
+          </div>
+
+          <p id="camera-hint" class="hint"></p>
+
+          <details id="angles-details">
+            <summary>Sudut sendi (untuk debugging)</summary>
+            <div class="angles">
+              <div><span>Siku kiri</span><b id="angle-lelbow">-</b></div>
+              <div><span>Siku kanan</span><b id="angle-relbow">-</b></div>
+              <div><span>Lutut kiri</span><b id="angle-lknee">-</b></div>
+              <div><span>Lutut kanan</span><b id="angle-rknee">-</b></div>
+            </div>
+          </details>
+        </section>
+
+        <div class="stack">
+          <section class="card" aria-label="Status Sesi &amp; Kontrol Olahraga">
+            <h2>Status Sesi &amp; Kontrol</h2>
+
+            <div id="exercise-buttons" class="exercise-grid">
+              <button data-exercise="squat" type="button">Squat</button>
+              <button data-exercise="pushup" type="button">Push-up</button>
+              <button data-exercise="jumpingJack" type="button">Jumping Jack</button>
+            </div>
+
+            <div class="stats-grid" style="margin-top: 10px">
+              <div class="stat-box stat-wide">
+                <div>
+                  <span class="stat-label">Repetisi</span>
+                  <b id="session-reps" class="stat-value">0</b>
+                </div>
+                <div style="text-align: right">
+                  <span class="stat-label">Fase Gerakan</span>
+                  <b id="session-phase" class="stat-value">UP</b>
+                </div>
+              </div>
+              <div class="stat-box">
+                <span class="stat-label">Olahraga Aktif</span>
+                <b id="session-exercise" class="stat-value">Squat</b>
+              </div>
+              <div class="stat-box">
+                <span class="stat-label">Status Sesi</span>
+                <b id="session-status" class="stat-value">IDLE</b>
+              </div>
+              <div class="stat-box stat-wide">
+                <span class="stat-label">Perintah Terakhir</span>
+                <b id="session-last-cmd" class="stat-value">-</b>
+              </div>
+            </div>
+
+            <div id="calib-wrap" class="hidden">
+              <span id="calib-text" class="stat-label">Kalibrasi posisi atas Push-up: 0%</span>
+              <div class="meter-wrap">
+                <div id="calib-bar" class="meter-bar calib"></div>
+              </div>
+            </div>
+
+            <div id="session-notice" class="notice"></div>
+
+            <div class="control-grid">
+              <button id="btn-cmd-start" class="primary" type="button">Mulai (start)</button>
+              <button id="btn-cmd-pause" type="button" disabled>Jeda (pause)</button>
+              <button id="btn-cmd-reset" type="button" disabled>Reset (reset)</button>
+              <button id="btn-cmd-stop" class="danger" type="button" disabled>Stop (stop)</button>
+            </div>
+          </section>
+
+          <section class="card" aria-label="Kontrol Suara &amp; Alat Uji">
+            <div class="row" style="justify-content: space-between">
+              <h2 style="margin: 0">Audio &amp; Voice Command</h2>
+              <div class="row">
+                <span id="model-badge" class="badge">Mengecek model...</span>
+                <span id="mic-badge" class="badge">Nonaktif</span>
+              </div>
+            </div>
+
+            <div class="row">
+              <button id="btn-start-audio" class="primary" type="button">Aktifkan Mic &amp; Vosk</button>
+              <button id="btn-start-vad" type="button">Uji Mic + VAD</button>
+              <button id="btn-stop-audio" class="danger" type="button" disabled>Hentikan Mic</button>
+            </div>
+
+            <div class="row">
+              <button id="btn-preload-model" type="button" disabled>Preload Model</button>
+              <button id="btn-dispose-model" type="button" disabled>Lepas Model (~300 MB)</button>
+            </div>
+
+            <p id="audio-status-detail" class="hint">
+              Klik tombol di atas untuk memulai (user gesture diperlukan untuk AudioContext).
+            </p>
+
+            <div>
+              <div class="row" style="justify-content: space-between; font-size: 0.84rem">
+                <span>RMS: <code id="rms-val">0.000</code></span>
+                <span>ZCR: <code id="zcr-val">0.000</code></span>
+                <span>Threshold: <code id="vad-thresh">-</code></span>
+                <span id="vad-badge" class="badge">Diam</span>
+              </div>
+              <div class="meter-wrap">
+                <div id="rms-bar" class="meter-bar meter-transform"></div>
+              </div>
+            </div>
+
+            <p class="hint">
+              Perintah suara: <code>start</code>, <code>pause</code>, <code>stop</code>,
+              <code>resume</code>, <code>reset</code>, <code>how many</code>,
+              <code>switch squat</code>, <code>switch push up</code>,
+              <code>switch jumping jack</code>
+            </p>
+
+            <div class="row">
+              <input
+                id="sim-transcript"
+                type="text"
+                placeholder="Simulasi transkrip (mis. pause / switch push up)"
+                aria-label="Simulasi transkrip"
+              />
+              <button id="btn-sim-transcript" type="button">Uji Matcher</button>
+            </div>
+
+            <div class="row">
+              <button id="btn-sim-pose-rep" type="button">Simulasi 1 Rep</button>
+              <button id="btn-rec-toggle" type="button">Rekam Pose (A7)</button>
+              <button id="btn-export-pose" type="button" disabled>Export JSON</button>
+              <span id="rec-count" class="stat-label">0 frame</span>
+            </div>
+
+            <h3>Log Event Command &amp; Repetisi</h3>
+            <ul id="command-log" class="log"></ul>
+          </section>
         </div>
       </div>
-
-      <div class="row">
-        <button id="btn-sim-pose-rep" type="button">Simulasi 1 Rep (Pose)</button>
-        <span class="stat-label">
-          Menghitung jika status sesi <code>ACTIVE</code> (ucapkan <code>start</code> atau uji lewat matcher).
-        </span>
-      </div>
-    </section>
-
-    <section class="card" aria-label="Panel Uji Audio & Voice (Fase 1)">
-      <h2>Uji Audio &amp; Voice Command (Fase 1)</h2>
-      <div class="row">
-        <button id="btn-start-audio" type="button">Aktifkan Mikrofon &amp; Vosk</button>
-        <button id="btn-start-vad" type="button">Uji Mic + VAD Saja</button>
-        <button id="btn-stop-audio" type="button" disabled>Hentikan</button>
-        <span id="mic-badge" class="badge">Nonaktif</span>
-      </div>
-
-      <p id="audio-status-detail">
-        Klik tombol di atas untuk memulai (user gesture diperlukan untuk AudioContext).
-      </p>
-
-      <div>
-        <div class="row">
-          <span>Level RMS: <code id="rms-val">0.000</code></span>
-          <span>ZCR: <code id="zcr-val">0.000</code></span>
-          <span>Threshold VAD: <code id="vad-thresh">-</code></span>
-          <span id="vad-badge" class="badge">Diam</span>
-        </div>
-        <div class="meter-wrap">
-          <div id="rms-bar" class="meter-bar"></div>
-        </div>
-      </div>
-
-      <div>
-        <p>
-          Perintah yang didukung:
-          <code>start</code>, <code>stop</code>, <code>resume</code>, <code>reset</code>,
-          <code>how many</code>, <code>switch squat</code>, <code>switch push up</code>,
-          <code>switch jumping jack</code>
-        </p>
-        <div class="row">
-          <input
-            id="sim-transcript"
-            type="text"
-            placeholder="Simulasi transkrip (mis. switch push up)"
-            aria-label="Simulasi transkrip"
-          />
-          <button id="btn-sim-transcript" type="button">Uji Matcher</button>
-        </div>
-      </div>
-
-      <h3>Log Event Command &amp; Transkrip</h3>
-      <ul id="command-log" class="log"></ul>
-    </section>
+    </main>
 
     <script type="module" src="/src/main.js"></script>
   </body>

@@ -4,38 +4,125 @@ Catatan kronologis perubahan kode, panduan integrasi antar-PIC (**Orang A: Visio
 
 ---
 
-## Panduan Cepat untuk Rekan Tim (Orang A / Vision & UI)
+## Panduan Cepat & Status Integrasi Saat Ini (Branch `Audio-Logics-Branch`)
 
-Bagian ini merangkum hal yang perlu diketahui Orang A saat menyambungkan modul **Pose**, **Optical Flow**, dan **UI** dengan pekerjaan Orang B di branch `Audio-Logics-Branch`.
+Bagian ini merangkum arsitektur terpadu setelah penyelesaian **Fase 0 sampai Fase 4** (implementasi teknis & pembersihan duplikasi; menyisakan pengujian lapangan berbasis video/mic fisik dan Mac Safari).
 
-### 1. Cara Menyambungkan Modul Orang A via Event Bus (`src/core/eventBus.js`)
-Orang A tidak perlu mengimpor modul `src/logic/` atau `src/modules/audio/` secara langsung. Cukup pakai `bus` dan enum `Events` dari `src/core/types.js`:
-- **Dari `PoseModule` (`A7` / `I1`)**:
-  - Pancarkan `bus.emit(Events.POSE, poseResult)` di setiap frame sesuai tipe `PoseResult` pada [src/core/types.js](src/core/types.js).
-  - `wireSessionBus` di [src/logic/sessionBridge.js](src/logic/sessionBridge.js) sudah mendengarkan `Events.POSE` dan otomatis meneruskannya ke `SessionManager` saat status sesi `ACTIVE`.
-  - **Penting untuk `B11` Tahap 2**: saat `A7` (export log sudut JSON) sudah jadi, format array `[PoseResult, ...]` sudah bisa langsung diputar ulang ke `SquatCounter`, `PushupCounter`, dan `JumpingJackCounter` untuk mengkalibrasi threshold awal di [src/core/config.js](src/core/config.js).
-- **Dari `FlowModule` (`A12` / `I1`)**:
-  - Pancarkan `bus.emit(Events.FLOW, flowResult)`. Nilai terbaru sudah disimpan oleh `wireSessionBus` (`getLatestFlow()`) dan `RepCounter` sudah memiliki hook `canTransition(fromPhase, toPhase, poseResult, flowResult)` untuk tahap validasi gabungan **`I3` (Bareng)**.
-- **Untuk Panel Status `U2` (`src/ui/`)**:
-  - Dengarkan `bus.on(Events.SESSION, (state) => ...)` untuk menerima `{ exercise, status, reps, phase, lastCommand }`.
-  - Dengarkan `bus.on(Events.REP, ({ exercise, count, ts }) => ...)` untuk animasi/notifikasi tiap repetisi baru.
-  - Dengarkan `bus.on(Events.COMMAND, ({ command, transcript, ts }) => ...)` jika UI ingin menampilkan transkrip perintah suara terakhir.
+### 1. Arsitektur Terpadu via Event Bus (`src/core/eventBus.js`)
+Seluruh modul tetap terisolasi dan berkomunikasi melalui `bus` serta kontrak bersama di [src/core/types.js](src/core/types.js) dan [src/core/config.js](src/core/config.js):
+- **Vision Pose (`PoseModule` di `src/modules/pose/`)**:
+  - Memancarkan `bus.emit(Events.POSE, poseResult)` tiap frame (beserta `angles` dan `features` seperti `handsToHead`, `feetApart`, `jumpingJackProgress`, `noseY`, `shoulderWidth`), mendukung sumber kamera maupun file video lokal (`I4`), serta mendeteksi kamera terputus di tengah sesi (`I5`).
+  - Aset MediaPipe disimpan lokal di [public/models/pose_landmarker_lite.task](public/models/pose_landmarker_lite.task), [public/mediapipe/wasm/](public/mediapipe/wasm/), dan [src/modules/pose/vendor/](src/modules/pose/vendor/).
+- **Optical Flow (`FlowModule` di `src/modules/flow/` & `public/opencv/flowWorker.js`)**:
+  - Memuat OpenCV.js lokal ([public/opencv/opencv.js](public/opencv/opencv.js)) di dalam Web Worker klasik ([public/opencv/flowWorker.js](public/opencv/flowWorker.js)), memproses frame kecil (`160x120` atau `128x96` pada Mode Ringan) tiap `everyNthFrame` (`2` atau `3`) dengan `Transferable` `ArrayBuffer` dan guard backpressure `workerBusy`, menghitung `cv.calcOpticalFlowFarneback`, menyaring noise, menggambar visualisasi panah ter-batch ke `#flow-overlay`, serta memancarkan `Events.FLOW`.
+- **Audio & Voice (`AudioModule` di `src/modules/audio/`)**:
+  - Memancarkan `bus.emit(Events.COMMAND, { command, transcript, ts })` untuk `9` perintah: `start`, `pause`, `stop`, `resume`, `reset`, `howMany`, `switchSquat`, `switchPushup`, `switchJumpingJack`, serta menangani mikrofon terputus (`I5`).
+- **Logika Sesi & Penghitung (`src/logic/`)**:
+  - [src/logic/sessionBridge.js](src/logic/sessionBridge.js) mendengarkan `Events.POSE`, `Events.FLOW`, dan `Events.COMMAND`, lalu meneruskannya ke `SessionManager`.
+  - [src/logic/flowValidator.js](src/logic/flowValidator.js) (`I3`) memvalidasi kecocokan arah `FlowResult` terhadap transisi fase `RepCounter` dengan fallback aman ke Pose saat `flowResult.valid === false`.
+  - `SessionManager` memancarkan `Events.SESSION` (`{ exercise, status, reps, phase, lastCommand, calibrating, calibrationProgress, notice }`) dan `Events.REP` (`{ exercise, count, ts }`).
+- **Tampilan UI (`src/ui/` & `index.html`)**:
+  - Terdiri dari [src/ui/poseStageView.js](src/ui/poseStageView.js) (termasuk kontrol upload video lokal `I4`, evaluator `P vs G` untuk `T3`, toggle visualisasi Flow, validasi `I3`, dan Mode Ringan), [src/ui/statusPanelView.js](src/ui/statusPanelView.js), [src/ui/audioDebugView.js](src/ui/audioDebugView.js), [src/ui/videoUploadHelper.js](src/ui/videoUploadHelper.js), dan [src/ui/styles.css](src/ui/styles.css) yang dirangkai di [src/main.js](src/main.js).
+- **Area yang masih menunggu pengujian fisik/perangkat nyata**:
+  - Perekaman video uji nyata (`0.5`), kalibrasi threshold `CONFIG.exercises` dari JSON nyata (`B11` Tahap 2), uji suara manusia live (`T2`), uji akurasi upload video `T3`, serta uji lintas browser di Mac Chrome + Safari (`T1`, `T4`, `T5`).
 
-### 2. Audit Batas Pekerjaan terhadap `track.md` (Orang A vs Orang B)
-- **Area Orang A yang tetap bersih**: direktori `src/modules/pose/`, `src/modules/flow/`, dan `src/ui/` tidak disentuh sama sekali (masih `.gitkeep`).
-- **Kontrak bersama tetap utuh**: [src/core/types.js](src/core/types.js) tidak diubah; [src/core/config.js](src/core/config.js) hanya ditambah field di bawah `CONFIG.audio` dan `CONFIG.exercises.minRepIntervalMs` tanpa mengubah parameter `camera`, `pose`, maupun `flow`.
-- **Catatan irisan di `index.html` & `src/main.js` (terkait `U2` milik Orang A)**:
-  - Di [index.html](index.html) dan [src/main.js](src/main.js), Orang B membuat **panel status sementara** (`Status Sesi Olahraga` + `Uji Audio & Voice`) agar pipeline suara dan state machine bisa langsung dites di browser sebelum `U1`/`U2` selesai.
-  - Karena job **`U2` (Panel Status)** adalah milik **Orang A**, saat Orang A mengerjakan `src/ui/` (`U1`, `U2`) dan `I1`, tampilan panel sementara di [index.html](index.html) dan [src/main.js](src/main.js) dapat langsung diganti atau dipindahkan ke `src/ui/` milik Orang A. Cukup pertahankan pemanggilan `createAudioModule`, `createSessionManager`, dan `wireSessionBus` di `src/main.js`.
-
-### 3. Cara Menjalankan & Menguji Secara Lokal
+### 2. Cara Menjalankan & Menguji Secara Lokal
 ```bash
 npm install
-npm test        # menjalankan 10 file unit test Vitest (40 test)
-npm run dev     # membuka halaman uji di localhost (izin mic/kamera aktif)
+npm test        # menjalankan 13 file unit test Vitest (64 test)
+npm run dev     # menjalankan aplikasi Vite terpadu (kamera/video + Pose + Flow + Audio + UI)
 npm run build   # memeriksa build produksi ke dist/
 ```
-- **Catatan model suara Vosk**: untuk mengetes tombol **Aktifkan Mikrofon & Vosk** secara langsung, letakkan arsip `vosk-model-small-en-us-0.15.tar.gz` ke `public/models/` (lihat catatan di [src/modules/audio/README.md](src/modules/audio/README.md)). Tanpa file model tersebut, tombol **Uji Mic + VAD Saja**, **Uji Matcher**, dan **Simulasi 1 Rep (Pose)** tetap bisa langsung dipakai.
+- **Status model suara Vosk**: arsip resmi [public/models/vosk-model-small-en-us-0.15.tar.gz](public/models/vosk-model-small-en-us-0.15.tar.gz) (`41,160,787` byte) sudah disiapkan secara lokal untuk pengujian browser dan di-ignore Git agar ukuran repositori tetap ringan. Model tidak lagi dipra-muat otomatis saat kamera menyala (`autoPreloadOnCameraStart: false`), dan bisa dimuat/dilepas lewat tombol **Aktifkan Mic & Vosk**, **Preload Model**, serta **Lepas Model (~300 MB)**.
+
+---
+
+## 2026-12-10
+
+### Optimasi Performa, OpenCV Web Worker, & Perbaikan Loop `Module.then`
+Menyelesaikan seluruh fase pada [PLAN_OPTIMASI.md](PLAN_OPTIMASI.md) dan perbaikan status Flow:
+- **Code-splitting & penghapusan auto-preload Vosk**:
+  - Mengubah impor `"vosk-browser"` di [src/modules/audio/voskEngine.js](src/modules/audio/voskEngine.js) menjadi dynamic `import("vosk-browser")` dan menyetel `CONFIG.audio.autoPreloadOnCameraStart = false` di [src/core/config.js](src/core/config.js) serta [src/main.js](src/main.js).
+  - Ukuran entry chunk JS produksi (`dist/assets/index-CmaI44jF.js`) turun dari `5,983.73 kB` menjadi `203.63 kB` (`64.06 kB` gzip) dengan chunk `vosk-D2y_xhFm.js` (`5,785.88 kB`) terpisah.
+- **OpenCV.js Web Worker & perbaikan infinite `Module.then` loop**:
+  - Menambahkan Web Worker klasik same-origin [public/opencv/flowWorker.js](public/opencv/flowWorker.js) dan memperbarui [src/modules/flow/flowModule.js](src/modules/flow/flowModule.js) untuk transfer buffer `160x120` (`Transferable` `ArrayBuffer`) + guard `workerBusy`, serta fallback ke main thread untuk test Node.
+  - Mengatasi bug loop mikrotask `PromiseResolveThenableJob` yang dipicu oleh metode `Module.then` pada OpenCV 4.10.0 di [public/opencv/flowWorker.js](public/opencv/flowWorker.js) dan [src/modules/flow/opencvLoader.js](src/modules/flow/opencvLoader.js).
+- **Optimasi canvas, DOM, & label status UI**:
+  - Mengoptimalkan `summarizeOpticalFlow` (mengganti `Math.hypot` dengan kuadrat jarak) dan mem-batch panah `drawFlowOverlay` menjadi 1 draw call di [src/modules/flow/flowAnalyzer.js](src/modules/flow/flowAnalyzer.js).
+  - Menambahkan cache pembaruan DOM pada [src/ui/poseStageView.js](src/ui/poseStageView.js) dan [src/ui/audioDebugView.js](src/ui/audioDebugView.js), mengganti `rmsBar` ke `transform: scaleX(...)` di [src/ui/styles.css](src/ui/styles.css), membatasi `maxRecordedFrames: 5000` di [src/modules/pose/poseModule.js](src/modules/pose/poseModule.js), melaporkan delegate `GPU`/`CPU` dari [src/modules/pose/poseLandmarker.js](src/modules/pose/poseLandmarker.js), serta mengubah badge error Flow menjadi `Flow: Off (Mode Pose)` dengan tooltip alasan error.
+- **Verifikasi**: `npm test` (`13` file, `64` test) lulus, `npm run build` sukses, dan uji live Chrome headless pada `vite preview` menunjukkan kamera + Pose GPU (`36 FPS`) serta `flowWorker.js` (`Flow: none (0.00)`) aktif tanpa timeout.
+
+### Implementasi Fase 4: Optical Flow, Validasi Gabungan `I3`, Mode Upload Video `I4`, Error Handling `I5`, & Pembersihan Repo
+Menyelesaikan seluruh implementasi teknis Fase 4 pada proyek Vite terpadu `src/`:
+- **Optical Flow (`A8`-`A12`, `src/modules/flow/`)**:
+  - Menempatkan OpenCV.js 4.10.0 same-origin di [public/opencv/opencv.js](public/opencv/opencv.js) (`10,378,211` byte).
+  - Menambahkan [src/modules/flow/opencvLoader.js](src/modules/flow/opencvLoader.js) (`loadOpenCv` lazy + deduplikasi + timeout), [src/modules/flow/flowAnalyzer.js](src/modules/flow/flowAnalyzer.js) (`summarizeOpticalFlow`, `classifyFlowDirection` untuk `up`/`down`/`out`/`in`/`none`, `drawFlowOverlay`), [src/modules/flow/flowModule.js](src/modules/flow/flowModule.js) (proses tiap `everyNthFrame` dengan `try/finally` memanggil `mat.delete()` pada seluruh `cv.Mat`), dan [src/modules/flow/index.js](src/modules/flow/index.js).
+- **Loop Terpadu `I1` & Validasi Gabungan `I3`**:
+  - Menambahkan [src/logic/flowValidator.js](src/logic/flowValidator.js) (`validateTransitionWithFlow`) dan menghubungkannya ke [src/logic/index.js](src/logic/index.js) serta [src/logic/sessionManager.js](src/logic/sessionManager.js) (dengan fallback otomatis saat `flowResult.valid === false` atau kedaluwarsa, serta toggle runtime via UI).
+  - Menyatukan eksekusi `flowModule.processFrame()` sebelum `PoseLandmarker` dalam loop `poseModule.js` (`onBeforePose`) serta menyinkronkan `Events.FLOW` dan `Events.POSE` pada simulasi rep di [src/main.js](src/main.js).
+- **Mode Upload Video `I4` & Error Handling Terpadu `I5`**:
+  - Menambahkan [src/ui/videoUploadHelper.js](src/ui/videoUploadHelper.js) (validasi allow-list MIME/ekstensi, sanitasi nama berkas, kalkulator metrik `P vs G` / MAE / Akurasi untuk `T3`), kontrol video lokal (`#video-bar`, `#flow-overlay`, toggle visualisasi/validasi/mode ringan) di [index.html](index.html), [src/ui/poseStageView.js](src/ui/poseStageView.js), dan [src/ui/styles.css](src/ui/styles.css) dengan manajemen `URL.createObjectURL`/`revokeObjectURL`.
+  - Menambahkan deteksi kamera dan mikrofon terputus di tengah sesi (`track.onended`) pada [src/modules/pose/camera.js](src/modules/pose/camera.js) dan [src/modules/audio/micStream.js](src/modules/audio/micStream.js), serta guard error per-frame dan video codec di [src/modules/pose/poseModule.js](src/modules/pose/poseModule.js) dan [src/modules/audio/audioModule.js](src/modules/audio/audioModule.js).
+- **Pembersihan Duplikasi & Pengujian**:
+  - Menghapus folder duplikat `exercise-counter/` dan membersihkan aturan sementara di [.gitignore](.gitignore).
+  - Menambahkan [tests/flowModule.test.js](tests/flowModule.test.js) (`6` test) dan [tests/fase4Integration.test.js](tests/fase4Integration.test.js) (`5` test); total seluruh test Vitest menjadi `13` file (`61` test).
+
+### Optimasi & Penyiapan Model Vosk Lokal untuk Browser
+Menyiapkan model pengenalan suara lokal dan mengoptimalkan memori serta latensi Vosk di browser:
+- **Aset model lokal**: mengemas model resmi `vosk-model-small-en-us-0.15.tar.gz` (`41,160,787` byte) ke [public/models/vosk-model-small-en-us-0.15.tar.gz](public/models/vosk-model-small-en-us-0.15.tar.gz) sambil tetap meng-ignore file tersebut di [.gitignore](.gitignore).
+- **Kanonisasi URL & cache `IDBFS`**: menambahkan `resolveModelUrl()` pada engine Vosk agar URL model konsisten saat disimpan/dimuat ulang dari cache `IDBFS` browser, disertai metode `preload()` dan `dispose()`.
+- **Batching & cutoff audio ([src/core/config.js](src/core/config.js), [src/modules/audio/audioModule.js](src/modules/audio/audioModule.js))**:
+  - Mengubah `vadHangoverMs` dari `300` menjadi `240` ms, menambahkan `workerBatchFrames: 4` untuk mengirim frame terbatch ke worker, dan menambahkan `maxSpeechUtteranceMs: 3500` untuk memutus segmen ucapan yang terlalu panjang.
+- **Koordinasi preload, timer & lifecycle UI ([src/ui/audioDebugView.js](src/ui/audioDebugView.js), [index.html](index.html), [src/main.js](src/main.js))**:
+  - Menjadwalkan preload Vosk setelah kamera aktif, menambahkan tombol **Preload Model** dan **Lepas Model (~300 MB)**, menampilkan timer muat live serta metrik `loadTimeMs`, serta melepas worker secara otomatis saat event `pagehide`.
+- **Pengujian**: menambahkan `tests/audioModule.test.js` (`7` unit test) sehingga total pengujian mencapai `11` file (`50` test).
+
+### Integrasi Fase 3: Penyatuan UI, Kontrol Kamera & Panel Audio (`I2`, `U1`, `U2`)
+Menyatukan seluruh tampilan web di bawah Vite `src/` dan menghubungkan pose + audio + sesi:
+- **Modul UI (`src/ui/`)**: membuat [src/ui/styles.css](src/ui/styles.css), [src/ui/poseStageView.js](src/ui/poseStageView.js) (stage video, canvas overlay skeleton, pemilih gerakan), [src/ui/statusPanelView.js](src/ui/statusPanelView.js) (repetisi, fase, progres kalibrasi, kontrol tombol), dan [src/ui/audioDebugView.js](src/ui/audioDebugView.js) (status mic, level RMS/ZCR, simulasi transkrip, status Vosk).
+- **Wiring utama ([index.html](index.html), [src/main.js](src/main.js), [README.md](README.md))**: menghubungkan `PoseModule`, `AudioModule`, `SessionManager`, `sessionBridge.js`, dan seluruh view UI via `bus`, serta memperbarui dokumentasi pemakaian di [README.md](README.md).
+
+### Integrasi Fase 2: Pemisahan `PAUSE`/`STOP`, Kalibrasi Push-up Depan & Counter Terpadu
+Menyesuaikan aturan perintah suara dan logika repetisi hasil kesepakatan desain:
+- **9 perintah suara (`PAUSE` vs `STOP`)**: memisahkan `Command.PAUSE` (`"pause"`, `"hold"`, `"wait"` -> `PAUSED`, menjaga jumlah repetisi dan dapat dilanjutkan lewat `start` atau `resume`) dari `Command.STOP` (`"stop"`, `"stop counting"` -> berhenti total ke `IDLE` dan mereset repetisi). `Command.RESET` dan tiga perintah `SWITCH_*` tetap berdiri sendiri.
+- **Counter & Hysteresis 4-titik ([src/logic/](src/logic/))**: memperbarui `RepCounter` dengan hysteresis 4-titik dan guard `incomplete`; `PushupCounter` beralih ke kamera depan menggunakan penurunan `noseY` terhadap `shoulderWidth` dan kalibrasi `20` frame (`calibFrames: 20`); `JumpingJackCounter` menggabungkan bukaan kaki (`feetApart`) dan tinggi tangan (`handsToHead`) ke `jumpingJackProgress`.
+- **Session & Benchmark Audio**: memperbarui `SessionManager` (`calibrating`, `calibrationProgress`, `notice`), benchmark `tests/voiceBenchmark.test.js`, dan [docs/T2_AUDIO_EVALUATION.md](docs/T2_AUDIO_EVALUATION.md) dengan skor otomatis `90/90` (`9` perintah x `10` ucapan).
+
+### Integrasi Fase 1: Implementasi `PoseModule` & Ekstraksi Fitur Geometri (`A1`-`A7`)
+Memindahkan serta merapikan modul vision pose dari prototipe rekan tim ke arsitektur Event Bus:
+- **Modul Pose (`src/modules/pose/`)**: menambahkan `geometry.js`, `smoothing.js`, `camera.js`, `poseLandmarker.js`, `poseModule.js`, dan `index.js` untuk menjalankan MediaPipe Pose Landmarker secara lokal dan memancarkan `Events.POSE` dengan sudut sendi (`kneeL`, `kneeR`, dll.) serta fitur ternormalisasi (`handsToHead`, `feetApart`, `jumpingJackProgress`, `noseY`, `shoulderWidth`).
+- **Pengujian**: menambahkan `tests/poseGeometry.test.js` (`8` test) untuk memvalidasi perhitungan sudut dan fitur pose.
+
+### Integrasi Fase 0 & Dokumen Analisis Integrasi
+Menyusun analisis perbandingan kode dan rencana penggabungan bertahap sebelum memodifikasi modul inti:
+- **Dokumen analisis & rencana**: menyusun [INTEGRASI.md](INTEGRASI.md) dan [PLAN_INTEGRASI.md](PLAN_INTEGRASI.md) (memilih integrasi bertahap berbasis Event Bus, serta mendokumentasikan alasan perbedaan prototipe `exercise-counter/` vs aplikasi Vite `src/`).
+- **Penyiapan aset & kontrak**: menyalin model dan runtime MediaPipe ke [public/models/pose_landmarker_lite.task](public/models/pose_landmarker_lite.task), [public/mediapipe/wasm/](public/mediapipe/wasm/), dan `src/modules/pose/vendor/`; memperluas [src/core/types.js](src/core/types.js) dan [src/core/config.js](src/core/config.js) serta memperbarui [.gitignore](.gitignore).
+
+### Pembaruan Modul Pose & Mode Olahraga oleh Rekan Tim (`lucyber99`)
+Rekan tim (`Orang A`) mendorong tiga commit ke branch `main` (`e10bc65`, `32f6756`, `fb5cf0a`) yang membangun prototipe aplikasi web deteksi pose dan penghitung repetisi mandiri di folder `exercise-counter/` (terpisah dari root proyek Vite `src/`).
+
+- **Setup MediaPipe Pose & Kamera (`e10bc65`)**:
+  - Menambahkan halaman dan skrip utama [exercise-counter/index.html](exercise-counter/index.html) serta [exercise-counter/js/main.js](exercise-counter/js/main.js) untuk mengakses kamera (`640x480`), menjalankan MediaPipe `PoseLandmarker` (`runningMode: "VIDEO"`, `numPoses: 1`, delegate `GPU` dengan *fallback* `CPU`), menggambar kerangka landmark ke `<canvas>`, menghitung FPS, dan menampilkan panel debugging sudut sendi (siku kiri/kanan dan lutut kiri/kanan).
+  - Menambahkan fungsi geometri sudut sendi di [exercise-counter/js/geometry.js](exercise-counter/js/geometry.js) (`LM`, `angleDeg`, `jointAngle` dengan konversi koordinat ke piksel dan batas `minVis = 0.5`) serta penghalus *Exponential Moving Average* di [exercise-counter/js/smoothing.js](exercise-counter/js/smoothing.js) (`Smoother`, default `alpha = 0.3`, `maxMissing = 5`).
+  - Menyertakan aset lokal MediaPipe agar berjalan offline pada `exercise-counter/models/pose_landmarker_lite.task` dan `exercise-counter/vendor/` (`vision_bundle.mjs` serta berkas WASM).
+  - Menambahkan berkas placeholder `exercise-counter/css/style.css`, `exercise-counter/js/draw.js`, dan `exercise-counter/js/pose.js`.
+
+- **Pembaruan `.gitignore` (`32f6756`)**:
+  - Menambahkan `exercise-counter/models` dan `exercise-counter/vendor` ke [.gitignore](.gitignore). Karena berkas di kedua folder tersebut sudah terlanjur masuk pada commit `e10bc65`, berkasnya masih tercatat di riwayat Git sampai dilepas dari indeks (`git rm --cached`).
+
+- **Penambahan 2 Mode Olahraga & Pengelola Sesi (`fb5cf0a`)**:
+  - Menambahkan penghitung Squat berbasis sudut lutut di [exercise-counter/js/counter.js](exercise-counter/js/counter.js) (`SQUAT_THRESHOLDS`, `Phase`, `SquatCounter`) dengan 4 fase (`STANDING`, `DOWN`, `BOTTOM`, `UP`), hysteresis dua threshold, dan deteksi repetisi tidak penuh (`event: "INCOMPLETE"`).
+  - Menambahkan penghitung siklus umum berbasis progres `0..1` di [exercise-counter/js/cycle.js](exercise-counter/js/cycle.js) (`CYCLE_CONFIG`, `CyclePhase`, `CycleCounter`) dengan fase `REST`, `OUT`, `PEAK`, `BACK`.
+  - Menambahkan definisi tiga gerakan di [exercise-counter/js/exercises.js](exercise-counter/js/exercises.js) (`EXERCISE_FACTORIES`):
+    - **Squat** (`createSquat`): memakai rata-rata sudut lutut kiri/kanan lewat `SquatCounter`.
+    - **Push-up** (`createPushUp`, `PUSHUP_CONFIG`): mengukur turunnya hidung relatif terhadap lebar bahu setelah kalibrasi posisi atas selama 20 frame (`calibFrames: 20`, `targetDepth: 0.5`) lewat `CycleCounter`.
+    - **Jumping Jack** (`createJumpingJack`, `JJ_CONFIG`, `jumpingJackProgress`): menggabungkan rasio bukaan kaki terhadap lebar bahu (`legLo: 0.7`, `legHi: 1.8`) dan tinggi pergelangan tangan terhadap panjang torso (`armLo: -0.7`, `armHi: 0.6`) lewat `CycleCounter`.
+  - Menambahkan manajemen status sesi di [exercise-counter/js/session.js](exercise-counter/js/session.js) (`State`: `SELECT`, `READY`, `RUNNING`, `PAUSED`; `Session.can()`, `Session.dispatch()`).
+  - Memperbarui [exercise-counter/index.html](exercise-counter/index.html) dan [exercise-counter/js/main.js](exercise-counter/js/main.js) dengan tombol pilih olahraga, tombol kontrol sesi (`Mulai`, `Pause`, `Lanjut`, `Reset`, `Berhenti`), tampilan repetisi/fase/metrik, serta pintu perintah `window.command(cmd, arg)` untuk tombol UI dan integrasi perintah suara nanti.
+
+- **Status Integrasi (`exercise-counter/` vs `src/`)**:
+  - Direktori `src/modules/pose/`, `src/modules/flow/`, dan `src/ui/` pada proyek Vite utama masih kosong (`.gitkeep`), karena implementasi Orang A saat ini berjalan mandiri di `exercise-counter/`.
+  - Untuk integrasi penuh (`I1` dan `I2`), perlu disepakati apakah pipeline `PoseLandmarker` + `geometry.js` + `smoothing.js` di `exercise-counter/` dipindahkan ke `src/modules/pose/` agar memancarkan `Events.POSE` ke `bus`, atau `AudioModule` di `src/modules/audio/` dihubungkan ke `window.command` pada `exercise-counter/`.
 
 ---
 

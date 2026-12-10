@@ -66,6 +66,12 @@ export async function createMicStream(options) {
   let muteGain = null;
   let pending = new Float32Array(0);
   let stopped = false;
+  let trackCleanups = [];
+
+  function clearTrackListeners() {
+    for (const fn of trackCleanups) fn();
+    trackCleanups = [];
+  }
 
   function appendAndEmitFrames(samples) {
     if (stopped || samples.length === 0) return;
@@ -132,6 +138,19 @@ export async function createMicStream(options) {
     sourceNode.connect(workletNode);
     workletNode.connect(muteGain);
     muteGain.connect(audioContext.destination);
+
+    if (typeof mediaStream.getAudioTracks === "function") {
+      for (const track of mediaStream.getAudioTracks()) {
+        const handleTrackEnded = async () => {
+          if (stopped) return;
+          await stop();
+          const msg = "Mikrofon terputus di tengah sesi. Periksa sambungan mikrofon lalu aktifkan ulang.";
+          onError?.(msg);
+        };
+        track.addEventListener?.("ended", handleTrackEnded, { once: true });
+        trackCleanups.push(() => track.removeEventListener?.("ended", handleTrackEnded));
+      }
+    }
   } catch (err) {
     await stop();
     const message = formatMicError(err);
@@ -147,6 +166,7 @@ export async function createMicStream(options) {
 
   async function stop() {
     stopped = true;
+    clearTrackListeners();
     pending = new Float32Array(0);
     if (workletNode) {
       workletNode.port.onmessage = null;

@@ -7,8 +7,9 @@ import {
 } from "../src/modules/audio/commandMatcher.js";
 
 describe("commandMatcher & restricted grammar (B5)", () => {
-  it("mengenali seluruh 8 enum Command dengan benar", () => {
+  it("mengenali seluruh 9 enum Command dengan benar", () => {
     expect(matchCommand("start")?.command).toBe(Command.START);
+    expect(matchCommand("pause")?.command).toBe(Command.PAUSE);
     expect(matchCommand("stop")?.command).toBe(Command.STOP);
     expect(matchCommand("resume")?.command).toBe(Command.RESUME);
     expect(matchCommand("reset")?.command).toBe(Command.RESET);

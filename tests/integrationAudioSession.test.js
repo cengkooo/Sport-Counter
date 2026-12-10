@@ -28,7 +28,7 @@ function emitSquatRep(bus, startTs) {
 }
 
 describe("Integrasi AudioModule + SessionManager via event bus (I2)", () => {
-  it("mengontrol start, stop, resume, reset, how many, dan switch exercise secara end-to-end", () => {
+  it("mengontrol start, pause, resume, stop, reset, how many, dan switch exercise secara end-to-end", () => {
     const bus = createEventBus();
     let clockMs = 1000;
 
@@ -78,16 +78,16 @@ describe("Integrasi AudioModule + SessionManager via event bus (I2)", () => {
     expect(repUpdates).toHaveLength(1);
     expect(feedback.playBeep).toHaveBeenCalledTimes(1);
 
-    // "stop" -> PAUSED -> pose tidak menambah hitungan
+    // "pause" -> PAUSED -> pose tidak menambah hitungan
     clockMs += 1000;
-    audio.handleTranscript("stop");
+    audio.handleTranscript("pause");
     expect(session.getState().status).toBe(SessionStatus.PAUSED);
     emitSquatRep(bus, 2000);
     expect(session.getState().reps).toBe(1);
 
-    // "resume" -> ACTIVE -> hitung squat ke-2
+    // "start" dari PAUSED -> ACTIVE -> hitung squat ke-2
     clockMs += 1000;
-    audio.handleTranscript("resume");
+    audio.handleTranscript("start");
     expect(session.getState().status).toBe(SessionStatus.ACTIVE);
     emitSquatRep(bus, 3000);
     expect(session.getState().reps).toBe(2);
@@ -97,14 +97,29 @@ describe("Integrasi AudioModule + SessionManager via event bus (I2)", () => {
     audio.handleTranscript("how many");
     expect(feedback.speak).toHaveBeenLastCalledWith("2 repetitions");
 
-    // "switch push up" -> ganti olahraga & reset reps ke 0
+    // "pause" lalu "resume" -> tetap ACTIVE dan reps tetap 2
+    clockMs += 1000;
+    audio.handleTranscript("pause");
+    clockMs += 1000;
+    audio.handleTranscript("resume");
+    expect(session.getState().status).toBe(SessionStatus.ACTIVE);
+    expect(session.getState().reps).toBe(2);
+
+    // "stop" -> berhenti total -> IDLE dan reps menjadi 0
+    clockMs += 1000;
+    audio.handleTranscript("stop");
+    expect(session.getState().status).toBe(SessionStatus.IDLE);
+    expect(session.getState().reps).toBe(0);
+
+    // "start" lagi -> ACTIVE, lalu "switch push up", "switch jumping jack", "switch squat", & "reset"
+    clockMs += 1000;
+    audio.handleTranscript("start");
     clockMs += 1000;
     audio.handleTranscript("switch push up");
     expect(session.getState().exercise).toBe(Exercise.PUSHUP);
     expect(session.getState().reps).toBe(0);
     expect(session.getState().lastCommand).toBe(Command.SWITCH_PUSHUP);
 
-    // "switch jumping jack" & "switch squat" & "reset"
     clockMs += 1000;
     audio.handleTranscript("switch jumping jack");
     expect(session.getState().exercise).toBe(Exercise.JUMPING_JACK);
@@ -119,6 +134,7 @@ describe("Integrasi AudioModule + SessionManager via event bus (I2)", () => {
     clockMs += 1000;
     audio.handleTranscript("reset");
     expect(session.getState().reps).toBe(0);
+    expect(session.getState().status).toBe(SessionStatus.ACTIVE);
 
     // FlowResult terbaru ikut tercatat oleh bridge untuk koordinasi I3
     const flow = emptyFlowResult(6000);

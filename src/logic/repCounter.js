@@ -32,6 +32,8 @@ export class RepCounter {
    * @param {Object} options
    * @param {number} options.restThreshold
    * @param {number} options.activeThreshold
+   * @param {number} [options.leaveRestThreshold]
+   * @param {number} [options.leaveActiveThreshold]
    * @param {"below"|"above"} [options.activeWhen="below"]
    * @param {number} [options.minRepIntervalMs]
    * @param {{ rest: string, goingActive: string, active: string, goingRest: string }} [options.phases]
@@ -45,6 +47,12 @@ export class RepCounter {
 
     this.restThreshold = options.restThreshold;
     this.activeThreshold = options.activeThreshold;
+    this.leaveRestThreshold = Number.isFinite(options.leaveRestThreshold)
+      ? options.leaveRestThreshold
+      : this.restThreshold;
+    this.leaveActiveThreshold = Number.isFinite(options.leaveActiveThreshold)
+      ? options.leaveActiveThreshold
+      : this.activeThreshold;
     this.activeWhen = options.activeWhen ?? "below";
     this.minRepIntervalMs = options.minRepIntervalMs ?? CONFIG.exercises.minRepIntervalMs;
     this.phases = { ...DEFAULT_PHASES, ...(options.phases ?? {}) };
@@ -82,14 +90,14 @@ export class RepCounter {
 
   isMovingTowardActive(value) {
     return this.activeWhen === "below"
-      ? value < this.restThreshold
-      : value > this.restThreshold;
+      ? value < this.leaveRestThreshold
+      : value > this.leaveRestThreshold;
   }
 
   isMovingTowardRest(value) {
     return this.activeWhen === "below"
-      ? value > this.activeThreshold
-      : value < this.activeThreshold;
+      ? value > this.leaveActiveThreshold
+      : value < this.leaveActiveThreshold;
   }
 
   _allowTransition(toPhase, poseResult, flowResult) {
@@ -123,7 +131,7 @@ export class RepCounter {
    * Proses satu frame PoseResult (dan FlowResult opsional untuk integrasi I3).
    * @param {any} poseResult
    * @param {any} [flowResult=null]
-   * @returns {{ reps: number, phase: string, repAdded: boolean, phaseChanged: boolean, metric: number|null }}
+   * @returns {{ reps: number, phase: string, repAdded: boolean, phaseChanged: boolean, incomplete: boolean, metric: number|null }}
    */
   update(poseResult, flowResult = null) {
     if (!poseResult || poseResult.valid === false) {
@@ -132,6 +140,7 @@ export class RepCounter {
         phase: this.phase,
         repAdded: false,
         phaseChanged: false,
+        incomplete: false,
         metric: null,
       };
     }
@@ -143,6 +152,7 @@ export class RepCounter {
         phase: this.phase,
         repAdded: false,
         phaseChanged: false,
+        incomplete: false,
         metric: null,
       };
     }
@@ -153,6 +163,7 @@ export class RepCounter {
 
     let phaseChanged = false;
     let repAdded = false;
+    let incomplete = false;
 
     if (this.phase === rest) {
       if (this.isActive(metric)) {
@@ -164,8 +175,9 @@ export class RepCounter {
       if (this.isActive(metric)) {
         phaseChanged = this._tryMoveTo(active, poseResult, flowResult);
       } else if (this.isRest(metric)) {
-        // Gerakan setengah jalan kembali ke posisi awal: jangan hitung repetisi.
+        // Gerakan setengah jalan kembali ke posisi awal: jangan hitung repetisi, beri tanda incomplete.
         phaseChanged = this._tryMoveTo(rest, poseResult, flowResult);
+        incomplete = phaseChanged;
       }
     } else if (this.phase === active) {
       if (this.isRest(metric)) {
@@ -197,6 +209,7 @@ export class RepCounter {
       phase: this.phase,
       repAdded,
       phaseChanged,
+      incomplete,
       metric,
     };
   }
