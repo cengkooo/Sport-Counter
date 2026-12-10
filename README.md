@@ -26,4 +26,4 @@ data/          ground_truth.csv (video uji TIDAK di-commit, simpan di Drive)
 - Branch per orang: `feat/vision-*` (A), `feat/audio-logic-*` (B). Merge ke `main` lewat Pull Request.
 - `src/core/types.js` hanya diubah setelah disepakati berdua.
 - Angka threshold hanya di `src/core/config.js`.
-- Push-up direkam dari SAMPING; squat dan jumping jack dari DEPAN.
+- Squat, Push-up, dan Jumping Jack direkam dari DEPAN (push-up mengkalibrasi posisi atas kepala & kedua bahu).
