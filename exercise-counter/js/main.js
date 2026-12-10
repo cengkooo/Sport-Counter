@@ -1,54 +1,125 @@
-// Tahap 1: webcam -> MediaPipe Pose Landmarker -> gambar skeleton.
-// Semua file (library, wasm, model) diambil dari folder lokal supaya
-// bisa jalan offline di Mac dosen.
+// Menyambungkan kamera -> MediaPipe -> sesi -> gerakan terpilih -> tampilan.
+// Semua file (library, wasm, model) dimuat dari folder lokal supaya bisa offline.
 import { PoseLandmarker, FilesetResolver, DrawingUtils } from "../vendor/vision_bundle.mjs";
 import { LM, jointAngle } from "./geometry.js";
 import { Smoother } from "./smoothing.js";
+import { Session, State } from "./session.js";
+import { EXERCISE_FACTORIES } from "./exercises.js";
 
-const video = document.getElementById("video");
-const canvas = document.getElementById("overlay");
+const $ = (id) => document.getElementById(id);
+const video = $("video");
+const canvas = $("overlay");
 const ctx = canvas.getContext("2d");
-const statusEl = document.getElementById("status");
-const fpsEl = document.getElementById("fps");
 
-// Teks angka sengaja ditaruh di panel HTML, bukan digambar di canvas,
-// karena canvas dimirror lewat CSS sehingga teksnya akan terbalik.
-const angleEls = {
-  lelbow: document.getElementById("a-lelbow"),
-  relbow: document.getElementById("a-relbow"),
-  lknee: document.getElementById("a-lknee"),
-  rknee: document.getElementById("a-rknee"),
-};
-
+// ------------------------------------------------------------ status & tampilan
 function setStatus(text, level) {
-  statusEl.textContent = text;
-  statusEl.className = level;
+  $("status").textContent = text;
+  $("status").className = level;
 }
 
-function showAngle(el, value) {
-  el.textContent = value === null ? "-" : `${value.toFixed(0)}°`;
+function notice(text, level = "ok") {
+  $("notice").textContent = text;
+  $("notice").className = level;
 }
 
-// Satu smoother per sendi. Mulai dari alpha 0.3, ubah kalau terasa lambat/bergetar.
-const smoothers = {
-  lelbow: new Smoother(0.5),
-  relbow: new Smoother(0.5),
-  lknee: new Smoother(0.5),
-  rknee: new Smoother(0.5),
-};
+// Teks angka ditaruh di HTML, bukan digambar di canvas, karena canvas dimirror lewat CSS.
+const ANGLES = [
+  { key: "lelbow", pts: [LM.L_SHOULDER, LM.L_ELBOW, LM.L_WRIST] },
+  { key: "relbow", pts: [LM.R_SHOULDER, LM.R_ELBOW, LM.R_WRIST] },
+  { key: "lknee", pts: [LM.L_HIP, LM.L_KNEE, LM.L_ANKLE] },
+  { key: "rknee", pts: [LM.R_HIP, LM.R_KNEE, LM.R_ANKLE] },
+];
+const angleSmoothers = Object.fromEntries(ANGLES.map((a) => [a.key, new Smoother(0.5)]));
 
-function updateAngles(lm, w, h) {
-  const raw = {
-    lelbow: lm ? jointAngle(lm, LM.L_SHOULDER, LM.L_ELBOW, LM.L_WRIST, w, h) : null,
-    relbow: lm ? jointAngle(lm, LM.R_SHOULDER, LM.R_ELBOW, LM.R_WRIST, w, h) : null,
-    lknee: lm ? jointAngle(lm, LM.L_HIP, LM.L_KNEE, LM.L_ANKLE, w, h) : null,
-    rknee: lm ? jointAngle(lm, LM.R_HIP, LM.R_KNEE, LM.R_ANKLE, w, h) : null,
-  };
-  for (const key of Object.keys(raw)) {
-    showAngle(angleEls[key], smoothers[key].update(raw[key])); // tampilkan nilai yang sudah dihaluskan
+function updateAnglePanel(lm, w, h) {
+  for (const { key, pts } of ANGLES) {
+    const raw = lm ? jointAngle(lm, pts[0], pts[1], pts[2], w, h) : null;
+    const v = angleSmoothers[key].update(raw);
+    $(`a-${key}`).textContent = v === null ? "-" : `${v.toFixed(0)}°`;
   }
 }
 
+// ------------------------------------------------------------ sesi
+const session = new Session(Object.keys(EXERCISE_FACTORIES));
+let exercise = null;
+
+const STATE_LABEL = {
+  [State.SELECT]: "Pilih gerakan",
+  [State.READY]: "Siap",
+  [State.RUNNING]: "Berjalan",
+  [State.PAUSED]: "Jeda",
+};
+
+function clearReadout() {
+  $("reps").textContent = "0";
+  $("phase").textContent = "-";
+  $("metricLabel").textContent = "Ukuran";
+  $("metric").textContent = "-";
+}
+
+function render() {
+  $("stateLabel").textContent = STATE_LABEL[session.state];
+  $("exName").textContent = exercise ? `· ${exercise.label}` : "";
+  $("hint").textContent = exercise ? exercise.hint : "";
+  document.querySelectorAll("[data-exercise]").forEach((b) => {
+    b.classList.toggle("active", b.dataset.exercise === session.exercise);
+    b.disabled = !session.can("select");
+  });
+  document.querySelectorAll("[data-cmd]").forEach((b) => {
+    b.disabled = !session.can(b.dataset.cmd);
+  });
+}
+
+/** Satu pintu untuk semua perintah. Tombol memakainya sekarang, perintah suara nanti. */
+function run(cmd, arg) {
+  const result = session.dispatch(cmd, arg);
+  if (!result.ok) {
+    notice(result.message, "warn");
+    return result;
+  }
+  switch (result.action) {
+    case "SELECT":
+      exercise = EXERCISE_FACTORIES[arg]();
+      clearReadout();
+      break;
+    case "START":
+    case "RESET":
+      exercise.reset();
+      clearReadout();
+      break;
+    case "STOP":
+      exercise = null;
+      clearReadout();
+      break;
+  }
+  notice(result.action === "START" && exercise.startNotice ? exercise.startNotice : result.message, "ok");
+  render();
+  return result;
+}
+window.command = run; // contoh di console: command("select", "squat"); command("start")
+
+document.querySelectorAll("[data-exercise]").forEach((b) =>
+  b.addEventListener("click", () => run("select", b.dataset.exercise))
+);
+document.querySelectorAll("[data-cmd]").forEach((b) => b.addEventListener("click", () => run(b.dataset.cmd)));
+
+function showStep(r) {
+  $("reps").textContent = r.reps;
+  $("phase").textContent = r.phase;
+  $("metricLabel").textContent = r.metricLabel;
+  $("metric").textContent = r.metric;
+  if (r.event === "REP") {
+    $("phase").classList.add("flash");
+    setTimeout(() => $("phase").classList.remove("flash"), 300);
+    notice("", "ok");
+  } else if (r.event === "INCOMPLETE") {
+    notice("Gerakan kurang penuh, tidak dihitung.", "warn");
+  } else if (r.calibrating) {
+    notice("Kalibrasi posisi atas... tahan sebentar.", "ok");
+  }
+}
+
+// ------------------------------------------------------------ MediaPipe & kamera
 async function createLandmarker() {
   const fileset = await FilesetResolver.forVisionTasks("./vendor/wasm");
   const build = (delegate) =>
@@ -87,6 +158,8 @@ function cameraErrorMessage(err) {
 }
 
 async function main() {
+  render();
+
   let landmarker;
   try {
     landmarker = await createLandmarker();
@@ -95,7 +168,6 @@ async function main() {
     setStatus("Model gagal dimuat. Cek folder vendor/ dan models/.", "err");
     return;
   }
-
   try {
     await startCamera();
   } catch (err) {
@@ -110,28 +182,31 @@ async function main() {
   let lastFrameAt = performance.now();
 
   function loop() {
-    // Proses hanya jika ada frame video baru
     if (video.currentTime !== lastVideoTime) {
       lastVideoTime = video.currentTime;
 
       const now = performance.now();
       const result = landmarker.detectForVideo(video, now);
-
-      fps = 0.9 * fps + 0.1 * (1000 / (now - lastFrameAt)); // dihaluskan
+      fps = 0.9 * fps + 0.1 * (1000 / (now - lastFrameAt));
       lastFrameAt = now;
-      fpsEl.textContent = `${fps.toFixed(0)} FPS`;
+      $("fps").textContent = `${fps.toFixed(0)} FPS`;
 
       ctx.clearRect(0, 0, canvas.width, canvas.height);
+      const lm = result.landmarks.length > 0 ? result.landmarks[0] : null;
 
-      if (result.landmarks.length > 0) {
-        const lm = result.landmarks[0]; // 33 titik, x/y/z ternormalisasi (0-1) + visibility
+      if (lm) {
         drawing.drawConnectors(lm, PoseLandmarker.POSE_CONNECTIONS, { color: "#4cc38a", lineWidth: 3 });
         drawing.drawLandmarks(lm, { color: "#ffffff", fillColor: "#e5604d", radius: 3 });
-        updateAngles(lm, canvas.width, canvas.height);
         setStatus("Pose terdeteksi", "ok");
       } else {
-        updateAngles(null);
         setStatus("Badan tidak terdeteksi. Mundur sampai seluruh badan terlihat.", "warn");
+      }
+
+      updateAnglePanel(lm, canvas.width, canvas.height);
+
+      // Hanya menghitung saat sesi RUNNING. Saat jeda, tampilan dan hitungan dibekukan.
+      if (session.state === State.RUNNING && exercise) {
+        showStep(exercise.step(lm, canvas.width, canvas.height));
       }
     }
     requestAnimationFrame(loop);
