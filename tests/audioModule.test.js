@@ -2,6 +2,7 @@ import { describe, it, expect, vi } from "vitest";
 import { createEventBus } from "../src/core/eventBus.js";
 import { Command, Events } from "../src/core/types.js";
 import { createAudioModule } from "../src/modules/audio/audioModule.js";
+import { createVoskEngine, resolveModelUrl } from "../src/modules/audio/voskEngine.js";
 
 function makeSineFrame(amplitude, length = 480) {
   const frame = new Float32Array(length);
@@ -62,7 +63,9 @@ function createFakeHarness(options = {}) {
       frameMs: 30,
       hangoverMs: 60, // 2 frame hangover
     },
-    preRollFrames: 2,
+    preRollFrames: options.preRollFrames ?? 2,
+    workerBatchFrames: options.workerBatchFrames ?? 4,
+    maxSpeechUtteranceMs: options.maxSpeechUtteranceMs ?? 3500,
     commandCooldownMs: 500,
     now: () => clockMs,
     onStatus: (s) => statuses.push(s),
@@ -99,16 +102,22 @@ describe("AudioModule & event bus integration (B6)", () => {
     for (let i = 0; i < 5; i += 1) h.emitMicFrame(quiet);
     expect(h.acceptedFrames).toHaveLength(0);
 
-    // Ucapan keras -> pre-roll (2 frame) + frame aktif masuk ke recognizer
+    // Ucapan keras -> 2 pre-roll + 2 frame aktif = 4 frame -> otomatis ter-batch dalam 1 postMessage
     const speech = makeSineFrame(0.2);
     h.emitMicFrame(speech);
-    expect(h.acceptedFrames).toHaveLength(3);
+    expect(h.acceptedFrames).toHaveLength(0); // masih di buffer batch (3/4 frame)
+    h.emitMicFrame(speech);
+    expect(h.acceptedFrames).toHaveLength(1);
+    expect(h.acceptedFrames[0]).toHaveLength(4 * 480);
 
-    // Diam setelah bicara (2 frame hangover + 1 frame speech_end)
+    // Ucapan tambahan + diam setelah bicara (hangover 2 frame + speech_end) -> flush sisa & finalize
+    h.emitMicFrame(speech);
     h.emitMicFrame(quiet);
     h.emitMicFrame(quiet);
     h.emitMicFrame(quiet);
     expect(h.getRetrieveFinalCalls()).toBe(1);
+    const totalSamples = h.acceptedFrames.reduce((sum, f) => sum + f.length, 0);
+    expect(totalSamples).toBe((2 + 2 + 1 + 2) * 480);
 
     h.emitAsrResult("switch push up");
     expect(received).toHaveLength(1);
@@ -142,7 +151,8 @@ describe("AudioModule & event bus integration (B6)", () => {
     h.emitMicFrame(makeSineFrame(0.08)); // RMS ≈ 0.056 < 0.10
     expect(h.acceptedFrames).toHaveLength(0);
 
-    // Suara pengguna jelas di atas threshold (RMS ≈ 0.21)
+    // Suara pengguna jelas di atas threshold (RMS ≈ 0.21) -> cukup 2 frame agar batch 4 frame penuh
+    h.emitMicFrame(makeSineFrame(0.3));
     h.emitMicFrame(makeSineFrame(0.3));
     expect(h.acceptedFrames.length).toBeGreaterThan(0);
   });
@@ -187,5 +197,84 @@ describe("AudioModule & event bus integration (B6)", () => {
 
     await h.audio.start();
     expect(h.engine.load).toHaveBeenCalledTimes(1);
+
+    // dispose() melepas engine dari memori sehingga preload berikutnya memuat ulang
+    await h.audio.dispose();
+    expect(h.engine.dispose).toHaveBeenCalledTimes(1);
+    await h.audio.preload();
+    expect(h.engine.load).toHaveBeenCalledTimes(2);
+  });
+
+  it("memotong segmen bicara panjang (maxSpeechUtteranceMs) dan menormalkan URL cache IDBFS", async () => {
+    const h = createFakeHarness({ maxSpeechUtteranceMs: 90, workerBatchFrames: 4 });
+    await h.audio.start();
+
+    const quiet = makeSineFrame(0.005);
+    for (let i = 0; i < 3; i += 1) h.emitMicFrame(quiet);
+
+    const speech = makeSineFrame(0.25);
+    h.emitMicFrame(speech); // t=1000 (speech_start)
+    h.advanceTime(50);
+    h.emitMicFrame(speech); // t=1050
+    expect(h.getRetrieveFinalCalls()).toBe(0);
+
+    h.advanceTime(50);
+    h.emitMicFrame(speech); // t=1100 (>= 90ms dari speech_start -> flush + finalize)
+    expect(h.getRetrieveFinalCalls()).toBe(1);
+
+    const origLocation = globalThis.location;
+    try {
+      Object.defineProperty(globalThis, "location", {
+        configurable: true,
+        value: { href: "http://localhost:5173/index.html?foo=1#sec" },
+      });
+      const urlA = resolveModelUrl("./models/vosk-model-small-en-us-0.15.tar.gz");
+
+      Object.defineProperty(globalThis, "location", {
+        configurable: true,
+        value: { href: "http://localhost:5173/" },
+      });
+      const urlB = resolveModelUrl("./models/vosk-model-small-en-us-0.15.tar.gz");
+
+      expect(urlA).toBe("http://localhost:5173/models/vosk-model-small-en-us-0.15.tar.gz");
+      expect(urlB).toBe(urlA);
+    } finally {
+      Object.defineProperty(globalThis, "location", {
+        configurable: true,
+        value: origLocation,
+      });
+    }
+  });
+
+  it("createVoskEngine menunda pemanggilan createModelFn sampai load() dijalankan", async () => {
+    const recognizerMock = {
+      on: vi.fn(),
+      acceptWaveformFloat: vi.fn(),
+      retrieveFinalResult: vi.fn(),
+      remove: vi.fn(),
+    };
+    const modelMock = {
+      KaldiRecognizer: vi.fn(function MockKaldiRecognizer() {
+        return recognizerMock;
+      }),
+      terminate: vi.fn(),
+    };
+    const createModelFn = vi.fn(async () => modelMock);
+
+    const engine = createVoskEngine({
+      modelUrl: "./models/vosk-model-small-en-us-0.15.tar.gz",
+      createModelFn,
+    });
+
+    expect(createModelFn).not.toHaveBeenCalled();
+    expect(engine.getStats().ready).toBe(false);
+
+    const stats = await engine.load();
+    expect(createModelFn).toHaveBeenCalledTimes(1);
+    expect(stats.grammarActive).toBe(true);
+    expect(engine.getStats().ready).toBe(true);
+
+    engine.dispose();
+    expect(modelMock.terminate).toHaveBeenCalledTimes(1);
   });
 });

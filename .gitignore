@@ -7,5 +7,3 @@ data/videos/*
 !data/videos/.gitkeep
 # Model Vosk (~40 MB) diletakkan manual di public/models/, jangan di-commit.
 public/models/vosk-model-*.tar.gz
-exercise-counter/models
-exercise-counter/vendor

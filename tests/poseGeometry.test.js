@@ -220,4 +220,46 @@ describe("Smoother & PoseModule (A1, A5, A7)", () => {
     expect(pose.isRunning()).toBe(false);
     expect(fakeTrack.stop).toHaveBeenCalled();
   });
+
+  it("membatasi buffer rekaman A7 pada maxRecordedFrames dan melaporkan delegate landmarker", async () => {
+    const fakeVideo = { videoWidth: 640, videoHeight: 480, currentTime: 0 };
+    const statuses = [];
+    const pose = createPoseModule({
+      video: fakeVideo,
+      config: {
+        pose: {
+          smoothingAlpha: 0.4,
+          angleMaxMissingFrames: 5,
+          minVisibility: 0.5,
+          maxRecordedFrames: 2,
+        },
+        exercises: { jumpingJack: { alpha: 0.5, legLo: 0.7, legHi: 1.8, armLo: -0.7, armHi: 0.6 } },
+        camera: { width: 640, height: 480 },
+      },
+      landmarkerFactory: async () => ({
+        __delegate: "GPU",
+        detectForVideo: () => ({ landmarks: [] }),
+        close: vi.fn(),
+      }),
+      cameraStarter: async () => ({ stream: null, width: 640, height: 480 }),
+      cameraStopper: vi.fn(),
+      requestFrame: () => 1,
+      cancelFrame: vi.fn(),
+      onStatus: (s) => statuses.push(s),
+    });
+
+    await pose.start();
+    expect(pose.getDelegate()).toBe("GPU");
+    expect(statuses.find((s) => s.state === "running")?.detail?.delegate).toBe("GPU");
+
+    pose.startRecording();
+    for (let i = 1; i <= 4; i += 1) {
+      fakeVideo.currentTime = i * 0.1;
+      pose.processFrame(i * 100);
+    }
+
+    expect(pose.getRecordedFrames()).toHaveLength(2);
+    expect(pose.isRecording()).toBe(false);
+    pose.dispose();
+  });
 });

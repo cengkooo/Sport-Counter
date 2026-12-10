@@ -1,3 +1,4 @@
+import { CONFIG } from "../core/config.js";
 import { bus as defaultBus } from "../core/eventBus.js";
 import {
   Command,
@@ -7,6 +8,7 @@ import {
   initialSessionState,
 } from "../core/types.js";
 import { createAudioFeedback } from "./audioFeedback.js";
+import { validateTransitionWithFlow } from "./flowValidator.js";
 import { createExerciseCounter } from "./index.js";
 
 const EXERCISE_SPOKEN_NAME = Object.freeze({
@@ -40,7 +42,19 @@ export function createSessionManager(options = {}) {
   const now = options.now ?? (() => performance.now());
 
   const state = initialSessionState();
-  let counter = counterFactory(state.exercise);
+  let flowValidationEnabled =
+    options.flowValidationEnabled ?? CONFIG.exercises.useFlowValidation ?? true;
+
+  function buildCounter(exercise) {
+    return counterFactory(exercise, {
+      canTransition: (fromPhase, toPhase, poseResult, flowResult) =>
+        validateTransitionWithFlow(exercise, fromPhase, toPhase, poseResult, flowResult, {
+          enabled: flowValidationEnabled,
+        }),
+    });
+  }
+
+  let counter = buildCounter(state.exercise);
 
   function syncFromCounter(nextNotice) {
     state.reps = counter.reps;
@@ -65,7 +79,7 @@ export function createSessionManager(options = {}) {
 
   function switchExercise(nextExercise) {
     state.exercise = nextExercise;
-    counter = counterFactory(nextExercise);
+    counter = buildCounter(nextExercise);
     const calibratingNow = counter.isCalibrating?.() ?? false;
     const nextNotice =
       calibratingNow && state.status === SessionStatus.ACTIVE ? CALIBRATION_NOTICE : null;
@@ -236,9 +250,17 @@ export function createSessionManager(options = {}) {
     state.exercise = initial.exercise;
     state.status = initial.status;
     state.lastCommand = initial.lastCommand;
-    counter = counterFactory(state.exercise);
+    counter = buildCounter(state.exercise);
     syncFromCounter(null);
     emitSession();
+  }
+
+  function setFlowValidation(enabled) {
+    flowValidationEnabled = Boolean(enabled);
+  }
+
+  function isFlowValidationEnabled() {
+    return flowValidationEnabled;
   }
 
   async function dispose() {
@@ -250,6 +272,8 @@ export function createSessionManager(options = {}) {
     handlePose,
     getState,
     reset,
+    setFlowValidation,
+    isFlowValidationEnabled,
     dispose,
   };
 }

@@ -23,8 +23,11 @@ import { createPoseSmoother } from "./smoothing.js";
  * @param {(fps: number) => void} [options.onFps]
  * @param {(angles: { kneeL: number|null, kneeR: number|null, elbowL: number|null, elbowR: number|null }) => void} [options.onAngles]
  * @param {(detected: boolean) => void} [options.onPoseDetected]
+ * @param {(nowMs: number, dims: { width: number, height: number }) => void} [options.onBeforePose]
+ * @param {(dims: { width: number, height: number }) => void} [options.onVideoDimensions]
+ * @param {(reason: string) => void} [options.onUnexpectedStop]
  * @param {(poseCfg: Object) => Promise<any>} [options.landmarkerFactory]
- * @param {(video: HTMLVideoElement, cameraCfg: Object) => Promise<{ stream?: any, width: number, height: number }>} [options.cameraStarter]
+ * @param {(video: HTMLVideoElement, cameraCfg: Object, mediaDevices?: any, onEnded?: () => void) => Promise<{ stream?: any, width: number, height: number }>} [options.cameraStarter]
  * @param {(video: HTMLVideoElement) => void} [options.cameraStopper]
  * @param {(ctx: CanvasRenderingContext2D) => any} [options.drawingFactory]
  * @param {(ctx: any, drawingUtils: any, landmarks: any, w: number, h: number) => void} [options.overlayDrawer]
@@ -60,6 +63,7 @@ export function createPoseModule(options) {
   let landmarker = null;
   let landmarkerPromise = null;
   let running = false;
+  let sourceMode = "camera";
   let rafId = null;
   let lastVideoTime = -1;
   let lastFrameAt = null;
@@ -111,7 +115,19 @@ export function createPoseModule(options) {
     }
     lastFrameAt = nowMs;
 
-    const detection = landmarker.detectForVideo(video, nowMs);
+    options?.onBeforePose?.(nowMs, { width, height });
+
+    let detection;
+    try {
+      detection = landmarker.detectForVideo(video, nowMs);
+    } catch (err) {
+      const message =
+        err instanceof Error ? err.message : "Deteksi pose terhenti karena kesalahan frame video.";
+      stop({ reason: "error", message });
+      options?.onUnexpectedStop?.(message);
+      return null;
+    }
+
     const landmarks =
       detection?.landmarks?.length > 0 ? detection.landmarks[0] : null;
 
@@ -141,13 +157,19 @@ export function createPoseModule(options) {
     eventBus.emit(Events.POSE, poseResult);
 
     if (recording) {
-      recordedFrames.push({
-        valid: poseResult.valid,
-        angles: { ...poseResult.angles },
-        features: { ...poseResult.features },
-        landmarks: null,
-        ts: poseResult.ts,
-      });
+      const maxFrames = cfg.pose.maxRecordedFrames ?? 5000;
+      if (recordedFrames.length < maxFrames) {
+        recordedFrames.push({
+          valid: poseResult.valid,
+          angles: { ...poseResult.angles },
+          features: { ...poseResult.features },
+          landmarks: null,
+          ts: poseResult.ts,
+        });
+      } else if (recordedFrames.length === maxFrames) {
+        recording = false;
+        emitStatus("running", `Rekam pose mencapai batas ${maxFrames} frame dan dihentikan.`);
+      }
     }
 
     return poseResult;
@@ -161,6 +183,13 @@ export function createPoseModule(options) {
     }
   }
 
+  function handleCameraDisconnected() {
+    if (!running || sourceMode !== "camera") return;
+    const message = "Kamera terputus di tengah sesi. Periksa sambungan kamera lalu nyalakan ulang.";
+    stop({ reason: "error", message });
+    options?.onUnexpectedStop?.(message);
+  }
+
   async function start() {
     if (running) return;
     if (!video) {
@@ -172,19 +201,28 @@ export function createPoseModule(options) {
       await ensureLandmarker();
 
       emitStatus("starting_camera", "Meminta izin kamera...");
-      const cam = await cameraStarter(video, cfg.camera);
+      const cam = await cameraStarter(
+        video,
+        cfg.camera,
+        undefined,
+        handleCameraDisconnected,
+      );
       if (canvas) {
         canvas.width = cam.width;
         canvas.height = cam.height;
       }
+      options?.onVideoDimensions?.({ width: cam.width, height: cam.height });
 
       smoother.reset();
+      sourceMode = "camera";
       lastVideoTime = -1;
       lastFrameAt = null;
       fps = 0;
       running = true;
 
-      emitStatus("running", "Kamera aktif. Menunggu deteksi badan...");
+      emitStatus("running", "Kamera aktif. Menunggu deteksi badan...", {
+        delegate: landmarker?.__delegate ?? null,
+      });
       rafId = requestFrame(loop);
     } catch (err) {
       running = false;
@@ -196,13 +234,70 @@ export function createPoseModule(options) {
     }
   }
 
-  function stop() {
+  /**
+   * Jalankan loop Pose + Flow menggunakan elemen <video> dari file upload lokal (I4).
+   */
+  async function startVideoSource() {
+    if (!video) {
+      throw new TypeError("createPoseModule memerlukan elemen <video>.");
+    }
+
+    try {
+      if (running) {
+        stop();
+      }
+      emitStatus("loading_model", "Memuat model Pose Landmarker...");
+      await ensureLandmarker();
+
+      cameraStopper(video);
+      const width = video.videoWidth || cfg.camera.width;
+      const height = video.videoHeight || cfg.camera.height;
+      if (canvas) {
+        canvas.width = width;
+        canvas.height = height;
+      }
+      options?.onVideoDimensions?.({ width, height });
+
+      smoother.reset();
+      sourceMode = "video";
+      lastVideoTime = -1;
+      lastFrameAt = null;
+      fps = 0;
+      running = true;
+
+      emitStatus("running", "Mode uji video siap. Tekan Putar untuk memproses frame.", {
+        delegate: landmarker?.__delegate ?? null,
+      });
+      rafId = requestFrame(loop);
+    } catch (err) {
+      running = false;
+      const message = !landmarker
+        ? "Model gagal dimuat. Cek folder public/mediapipe/wasm/ dan public/models/."
+        : err instanceof Error
+          ? err.message
+          : "Gagal memulai mode video.";
+      emitStatus("error", message, err);
+      throw err;
+    }
+  }
+
+  function resetVideoFrameClock() {
+    lastVideoTime = -1;
+    lastFrameAt = null;
+    smoother.reset();
+  }
+
+  function stop(stopOptions = {}) {
     running = false;
     if (rafId !== null) {
       cancelFrame(rafId);
       rafId = null;
     }
-    cameraStopper(video);
+    if (sourceMode === "camera") {
+      cameraStopper(video);
+    } else if (video && typeof video.pause === "function") {
+      video.pause();
+    }
     if (ctx && canvas) {
       ctx.clearRect(0, 0, canvas.width, canvas.height);
     }
@@ -210,7 +305,11 @@ export function createPoseModule(options) {
     lastVideoTime = -1;
     lastFrameAt = null;
     fps = 0;
-    emitStatus("stopped", "Kamera dihentikan.");
+    const state = stopOptions.reason === "error" ? "error" : "stopped";
+    const message =
+      stopOptions.message ??
+      (sourceMode === "video" ? "Pemrosesan video dihentikan." : "Kamera dihentikan.");
+    emitStatus(state, message);
   }
 
   function dispose() {
@@ -266,10 +365,14 @@ export function createPoseModule(options) {
 
   return {
     start,
+    startVideoSource,
     stop,
     dispose,
     processFrame,
+    resetVideoFrameClock,
     isRunning: () => running,
+    getSourceMode: () => sourceMode,
+    getDelegate: () => landmarker?.__delegate ?? null,
     isRecording: () => recording,
     startRecording,
     stopRecording,

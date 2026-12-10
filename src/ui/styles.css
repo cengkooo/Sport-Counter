@@ -161,6 +161,10 @@ input[type="text"] {
   border: 1px solid var(--line);
 }
 
+.stage.unmirrored {
+  transform: none;
+}
+
 .stage video,
 .stage canvas {
   position: absolute;
@@ -168,6 +172,56 @@ input[type="text"] {
   width: 100%;
   height: 100%;
   object-fit: cover;
+}
+
+.stage #flow-overlay {
+  z-index: 1;
+  pointer-events: none;
+}
+
+.stage #overlay {
+  z-index: 2;
+  pointer-events: none;
+}
+
+.video-bar {
+  margin-top: 10px;
+  padding: 10px 12px;
+  background: var(--panel-alt);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+
+.inline-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.82rem;
+  color: var(--muted);
+}
+
+.inline-field input[type="number"] {
+  width: 72px;
+  font: inherit;
+  color: var(--text);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 5px 8px;
+}
+
+.toggle-row {
+  margin-top: 10px;
+  gap: 14px;
+  font-size: 0.84rem;
+  color: var(--muted);
+}
+
+.toggle-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
 }
 
 .status-bar {
@@ -291,6 +345,14 @@ input[type="text"] {
   width: 0%;
   background: var(--ok);
   transition: width 60ms linear;
+}
+
+.meter-bar.meter-transform {
+  width: 100%;
+  transform: scaleX(0);
+  transform-origin: left center;
+  transition: transform 60ms linear;
+  will-change: transform;
 }
 
 .meter-bar.calib {

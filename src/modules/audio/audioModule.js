@@ -16,6 +16,8 @@ import { createVoskEngine } from "./voskEngine.js";
  * @param {number} [options.sampleRate]
  * @param {number} [options.frameMs]
  * @param {number} [options.preRollFrames]
+ * @param {number} [options.workerBatchFrames]
+ * @param {number} [options.maxSpeechUtteranceMs]
  * @param {number} [options.commandCooldownMs]
  * @param {string} [options.modelUrl]
  * @param {Function} [options.micFactory]
@@ -32,6 +34,12 @@ export function createAudioModule(options = {}) {
   const sampleRate = options.sampleRate ?? CONFIG.audio.sampleRate;
   const frameMs = options.frameMs ?? CONFIG.audio.frameMs;
   const preRollFrames = Math.max(0, options.preRollFrames ?? CONFIG.audio.vadPreRollFrames);
+  const workerBatchFrames = Math.max(
+    1,
+    options.workerBatchFrames ?? CONFIG.audio.workerBatchFrames ?? 1,
+  );
+  const maxSpeechUtteranceMs =
+    options.maxSpeechUtteranceMs ?? CONFIG.audio.maxSpeechUtteranceMs ?? 3500;
   const commandCooldownMs = options.commandCooldownMs ?? CONFIG.audio.commandCooldownMs;
   const modelUrl = options.modelUrl ?? CONFIG.audio.modelUrl;
   const micFactory = options.micFactory ?? createMicStream;
@@ -51,11 +59,42 @@ export function createAudioModule(options = {}) {
   let lastLoadStats = null;
   let engineSubscribed = false;
   let preRoll = [];
+  let pendingSpeechFrames = [];
+  let speechStartedAt = null;
   let lastCommand = null;
   let lastCommandTs = -Infinity;
 
   function emitStatus(state, message, detail) {
     options.onStatus?.({ state, message, detail });
+  }
+
+  function flushPendingFrames() {
+    if (pendingSpeechFrames.length === 0) return;
+    if (pendingSpeechFrames.length === 1) {
+      engine.acceptWaveformFloat(pendingSpeechFrames[0], sampleRate);
+      pendingSpeechFrames = [];
+      return;
+    }
+
+    let totalLen = 0;
+    for (const chunk of pendingSpeechFrames) {
+      totalLen += chunk.length;
+    }
+    const merged = new Float32Array(totalLen);
+    let offset = 0;
+    for (const chunk of pendingSpeechFrames) {
+      merged.set(chunk, offset);
+      offset += chunk.length;
+    }
+    pendingSpeechFrames = [];
+    engine.acceptWaveformFloat(merged, sampleRate);
+  }
+
+  function queueSpeechFrame(frame) {
+    pendingSpeechFrames.push(frame);
+    if (pendingSpeechFrames.length >= workerBatchFrames) {
+      flushPendingFrames();
+    }
   }
 
   /**
@@ -79,6 +118,8 @@ export function createAudioModule(options = {}) {
         .catch((err) => {
           preloadPromise = null;
           modelLoaded = false;
+          const message = err instanceof Error ? err.message : "Gagal memuat model suara.";
+          emitStatus("error", message, err);
           throw err;
         });
     }
@@ -139,19 +180,32 @@ export function createAudioModule(options = {}) {
     });
 
     if (vadResult.transition === "speech_start") {
+      speechStartedAt = ts;
       for (const buffered of preRoll) {
-        engine.acceptWaveformFloat(buffered, sampleRate);
+        queueSpeechFrame(buffered);
       }
       preRoll = [];
-      engine.acceptWaveformFloat(frame, sampleRate);
+      queueSpeechFrame(frame);
     } else if (vadResult.speaking) {
-      engine.acceptWaveformFloat(frame, sampleRate);
+      queueSpeechFrame(frame);
       if (vadResult.transition === "speech_end") {
+        flushPendingFrames();
         engine.retrieveFinalResult();
+        speechStartedAt = null;
+      } else if (
+        maxSpeechUtteranceMs > 0 &&
+        speechStartedAt !== null &&
+        ts - speechStartedAt >= maxSpeechUtteranceMs
+      ) {
+        flushPendingFrames();
+        engine.retrieveFinalResult();
+        speechStartedAt = ts;
       }
     } else {
       if (vadResult.transition === "speech_end") {
+        flushPendingFrames();
         engine.retrieveFinalResult();
+        speechStartedAt = null;
       }
       pushPreRoll(frame);
     }
@@ -175,12 +229,18 @@ export function createAudioModule(options = {}) {
       emitStatus("starting_mic", "Meminta izin mikrofon...");
       vad.reset();
       preRoll = [];
+      pendingSpeechFrames = [];
+      speechStartedAt = null;
 
       mic = await micFactory({
         sampleRate,
         frameMs,
         onFrame: (frame, ts) => handleFrame(frame, ts),
-        onError: (message) => emitStatus("error", message),
+        onError: (message) => {
+          running = false;
+          mic = null;
+          emitStatus("error", message);
+        },
       });
 
       running = true;
@@ -197,6 +257,8 @@ export function createAudioModule(options = {}) {
   async function stop() {
     running = false;
     preRoll = [];
+    pendingSpeechFrames = [];
+    speechStartedAt = null;
     if (mic) {
       await mic.stop();
       mic = null;
@@ -211,7 +273,7 @@ export function createAudioModule(options = {}) {
     modelLoaded = false;
     preloadPromise = null;
     lastLoadStats = null;
-    emitStatus("disposed", "Modul audio dibersihkan.");
+    emitStatus("disposed", "Model suara dilepas dari memori.");
   }
 
   function isRunning() {

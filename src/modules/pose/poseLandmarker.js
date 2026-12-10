@@ -27,11 +27,19 @@ export async function createPoseLandmarker(poseCfg = CONFIG.pose) {
     });
 
   try {
-    return await build("GPU");
+    const gpuLandmarker = await build("GPU");
+    if (gpuLandmarker && typeof gpuLandmarker === "object") {
+      gpuLandmarker.__delegate = "GPU";
+    }
+    return gpuLandmarker;
   } catch (err) {
     const reason = err instanceof Error ? err.message : "GPU delegate gagal";
     console.warn(`GPU delegate gagal (${reason}), fallback ke CPU.`);
-    return build("CPU");
+    const cpuLandmarker = await build("CPU");
+    if (cpuLandmarker && typeof cpuLandmarker === "object") {
+      cpuLandmarker.__delegate = "CPU";
+    }
+    return cpuLandmarker;
   }
 }
 

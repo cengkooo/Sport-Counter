@@ -12,6 +12,7 @@ export const CONFIG = {
     smoothingAlpha: 0.4, // EMA: makin kecil makin halus tapi makin lambat
     angleMaxMissingFrames: 5, // tahan nilai sudut terakhir sementara saat tracking berkedip
     minVisibility: 0.5, // landmark di bawah nilai ini dianggap tidak terdeteksi
+    maxRecordedFrames: 5000, // batas buffer rekaman A7 (~2,7 menit pada 30 FPS)
     modelUrl: "./models/pose_landmarker_lite.task",
     wasmBaseUrl: "./mediapipe/wasm",
     numPoses: 1,
@@ -20,26 +21,48 @@ export const CONFIG = {
     minTrackingConfidence: 0.5,
   },
   flow: {
-    width: 320, // frame di-resize sebelum Farneback supaya ringan
-    height: 240,
+    width: 160, // frame di-resize sebelum Farneback supaya ringan (~8.4 ms vs 35.1 ms di 320x240)
+    height: 120,
+    lightModeWidth: 128,
+    lightModeHeight: 96,
     everyNthFrame: 2, // jalankan flow tiap N frame
+    lightModeEveryNthFrame: 3,
     magnitudeThreshold: 0.3, // di bawah ini dianggap diam (kalibrasi)
+    minActiveRatio: 0.015, // minimal 1.5% piksel bergerak di atas threshold untuk buang noise
+    maxFlowAgeMs: 400, // batas usia FlowResult untuk validasi gabungan I3
+    opencvUrl: "./opencv/opencv.js",
+    workerUrl: "./opencv/flowWorker.js",
+    loadTimeoutMs: 30000,
+    visualizationGridStep: 10,
+    farneback: {
+      pyrScale: 0.5,
+      levels: 2,
+      winsize: 11,
+      iterations: 2,
+      polyN: 5,
+      polySigma: 1.1,
+      flags: 0,
+    },
   },
   audio: {
     sampleRate: 16000,
     frameMs: 30,
-    vadHangoverMs: 300,
+    vadHangoverMs: 240, // jeda akhir ucapan sebelum finalize (responsif namun tetap tahan jeda antar kata)
     vadCalibrationFrames: 15, // ~450 ms awal untuk kalibrasi noise floor
     vadMinRms: 0.015, // batas minimum RMS agar ruangan senyap tidak memicu suara
     vadMultiplier: 2.5, // threshold adaptif = max(vadMinRms, noiseFloor * vadMultiplier)
     vadPreRollFrames: 3, // jumlah frame sebelum speech_start yang ikut dikirim ke ASR
+    workerBatchFrames: 4, // gabung 4 frame (120 ms) per postMessage agar hemat transfer Worker
+    maxSpeechUtteranceMs: 3500, // batas segmen bicara agar buffer Kaldi tidak membengkak oleh noise
     fuzzyMinSimilarity: 0.77, // skor minimum fuzzy match (tuning T2: tangkap "how money", tahan false positive)
     commandCooldownMs: 800, // jeda anti duplikat perintah identik beruntun
+    autoPreloadOnCameraStart: false, // muat Vosk hanya saat tombol Mic atau Preload ditekan
     modelUrl: "./models/vosk-model-small-en-us-0.15.tar.gz",
   },
   // Threshold awal hanya tebakan/hasil prototipe, WAJIB dikalibrasi ulang pada B11 Tahap 2.
   exercises: {
     minRepIntervalMs: 400, // jeda minimum antar repetisi valid (anti double counting)
+    useFlowValidation: true, // validasi gabungan Pose + Optical Flow (I3)
     squat: {
       upAngle: 160,
       leaveUpAngle: 150,

@@ -23,18 +23,22 @@ export function cameraErrorMessage(err) {
   return `Gagal memulai kamera: ${msg}`;
 }
 
+const trackEndedCleanups = new WeakMap();
+
 /**
  * Buka stream kamera webcam ke elemen <video>.
  *
  * @param {HTMLVideoElement} videoEl
  * @param {Object} [cameraCfg]
  * @param {MediaDevices} [mediaDevices]
+ * @param {() => void} [onEnded] callback jika stream kamera terputus di tengah sesi (I5)
  * @returns {Promise<{ stream: MediaStream, width: number, height: number }>}
  */
 export async function startCamera(
   videoEl,
   cameraCfg = CONFIG.camera,
   mediaDevices = globalThis.navigator?.mediaDevices,
+  onEnded = null,
 ) {
   if (!videoEl) {
     throw new TypeError("startCamera memerlukan elemen <video>.");
@@ -70,6 +74,16 @@ export async function startCamera(
     throw err;
   }
 
+  if (typeof onEnded === "function" && typeof stream.getVideoTracks === "function") {
+    const cleanups = [];
+    for (const track of stream.getVideoTracks()) {
+      const handleEnded = () => onEnded(track);
+      track.addEventListener?.("ended", handleEnded, { once: true });
+      cleanups.push(() => track.removeEventListener?.("ended", handleEnded));
+    }
+    trackEndedCleanups.set(videoEl, cleanups);
+  }
+
   return {
     stream,
     width: videoEl.videoWidth || width,
@@ -82,6 +96,13 @@ export async function startCamera(
  * @param {HTMLVideoElement | null | undefined} videoEl
  */
 export function stopCamera(videoEl) {
+  if (videoEl) {
+    const cleanups = trackEndedCleanups.get(videoEl);
+    if (cleanups) {
+      for (const fn of cleanups) fn();
+      trackEndedCleanups.delete(videoEl);
+    }
+  }
   const stream = videoEl?.srcObject;
   if (stream && typeof stream.getTracks === "function") {
     for (const track of stream.getTracks()) {

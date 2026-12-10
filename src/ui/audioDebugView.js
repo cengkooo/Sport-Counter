@@ -6,6 +6,8 @@
  * @param {() => Promise<void> | void} options.onStartAudio
  * @param {() => Promise<void> | void} options.onStartVadOnly
  * @param {() => Promise<void> | void} options.onStopAudio
+ * @param {() => Promise<void> | void} [options.onPreloadModel]
+ * @param {() => Promise<void> | void} [options.onDisposeModel]
  * @param {(text: string) => void} options.onSimulateTranscript
  * @param {() => void} options.onSimulatePoseRep
  * @param {() => void} options.onToggleRecording
@@ -15,6 +17,8 @@ export function createAudioDebugView(options) {
   const btnStartAudio = document.getElementById("btn-start-audio");
   const btnStartVad = document.getElementById("btn-start-vad");
   const btnStopAudio = document.getElementById("btn-stop-audio");
+  const btnPreloadModel = document.getElementById("btn-preload-model");
+  const btnDisposeModel = document.getElementById("btn-dispose-model");
   const micBadge = document.getElementById("mic-badge");
   const modelBadge = document.getElementById("model-badge");
   const audioDetail = document.getElementById("audio-status-detail");
@@ -36,6 +40,46 @@ export function createAudioDebugView(options) {
   btnStartAudio.addEventListener("click", () => options?.onStartAudio?.());
   btnStartVad.addEventListener("click", () => options?.onStartVadOnly?.());
   btnStopAudio.addEventListener("click", () => options?.onStopAudio?.());
+  btnPreloadModel.addEventListener("click", () => options?.onPreloadModel?.());
+  btnDisposeModel.addEventListener("click", () => options?.onDisposeModel?.());
+
+  let modelAvailable = false;
+  let modelReady = false;
+  let loadingTimerId = null;
+  let loadingStartedAt = 0;
+  let lastVadKey = "";
+
+  function formatDuration(ms) {
+    if (!Number.isFinite(ms)) return "";
+    return ms < 1000 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(2)}s`;
+  }
+
+  function stopLoadingTimer() {
+    if (loadingTimerId !== null) {
+      clearInterval(loadingTimerId);
+      loadingTimerId = null;
+    }
+  }
+
+  function startLoadingTimer() {
+    stopLoadingTimer();
+    loadingStartedAt = performance.now();
+    setModelBadge("Memuat Vosk... 0.0s", "warn");
+    loadingTimerId = setInterval(() => {
+      const elapsedSec = ((performance.now() - loadingStartedAt) / 1000).toFixed(1);
+      setModelBadge(`Memuat Vosk... ${elapsedSec}s`, "warn");
+    }, 100);
+  }
+
+  function syncModelButtons() {
+    btnPreloadModel.disabled = !modelAvailable || modelReady || loadingTimerId !== null;
+    btnDisposeModel.disabled = !modelReady;
+  }
+
+  function setModelAvailable(available) {
+    modelAvailable = Boolean(available);
+    syncModelButtons();
+  }
 
   const submitSim = () => {
     const text = simInput.value;
@@ -74,7 +118,7 @@ export function createAudioDebugView(options) {
             : "badge";
   }
 
-  function setAudioStatus({ state, message }) {
+  function setAudioStatus({ state, message, detail }) {
     if (message) {
       audioDetail.textContent = message;
     }
@@ -89,30 +133,48 @@ export function createAudioDebugView(options) {
             : "badge";
 
     if (state === "loading_model") {
-      setModelBadge("Memuat model Vosk...", "warn");
-    } else if (state === "model_ready" || state === "listening") {
-      setModelBadge("Model Vosk siap", "ok");
-    } else if (state === "error" && modelBadge.textContent === "Memuat model Vosk...") {
-      setModelBadge("Model belum siap", "err");
+      startLoadingTimer();
+      syncModelButtons();
+    } else if (state === "model_ready") {
+      stopLoadingTimer();
+      modelReady = true;
+      const dur = detail?.loadTimeMs !== undefined ? ` (${formatDuration(detail.loadTimeMs)})` : "";
+      setModelBadge(`Model Vosk siap${dur}`, "ok");
+      syncModelButtons();
+    } else if (state === "disposed") {
+      stopLoadingTimer();
+      modelReady = false;
+      setModelBadge("Model dilepas (hemat RAM)", "muted");
+      syncModelButtons();
+    } else if (state === "error" && loadingTimerId !== null) {
+      stopLoadingTimer();
+      modelReady = false;
+      setModelBadge("Model gagal dimuat", "err");
+      syncModelButtons();
     }
   }
 
   function updateMetrics(metrics) {
     rmsVal.textContent = metrics.rms.toFixed(3);
     zcrVal.textContent = metrics.zcr.toFixed(3);
-    vadThresh.textContent = metrics.calibrated ? metrics.threshold.toFixed(3) : "kalibrasi...";
-    const pct = Math.min(100, Math.round(metrics.rms * 400));
-    rmsBar.style.width = `${pct}%`;
+    const threshText = metrics.calibrated ? metrics.threshold.toFixed(3) : "kalibrasi...";
+    if (vadThresh.textContent !== threshText) {
+      vadThresh.textContent = threshText;
+    }
+    const scale = Math.min(1, Math.max(0, metrics.rms * 4));
+    rmsBar.style.transform = `scaleX(${scale.toFixed(3)})`;
 
-    if (!metrics.calibrated) {
-      vadBadge.textContent = "Kalibrasi";
-      vadBadge.className = "badge badge-warn";
-    } else if (metrics.speaking) {
-      vadBadge.textContent = "Bicara";
-      vadBadge.className = "badge badge-ok";
-    } else {
-      vadBadge.textContent = "Diam";
-      vadBadge.className = "badge";
+    const vadText = !metrics.calibrated ? "Kalibrasi" : metrics.speaking ? "Bicara" : "Diam";
+    const vadCls = !metrics.calibrated
+      ? "badge badge-warn"
+      : metrics.speaking
+        ? "badge badge-ok"
+        : "badge";
+    const vadKey = `${vadCls}:${vadText}`;
+    if (vadKey !== lastVadKey) {
+      lastVadKey = vadKey;
+      vadBadge.textContent = vadText;
+      vadBadge.className = vadCls;
     }
   }
 
@@ -138,6 +200,7 @@ export function createAudioDebugView(options) {
 
   return {
     setButtonsRunning,
+    setModelAvailable,
     setModelBadge,
     setAudioStatus,
     updateMetrics,

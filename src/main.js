@@ -1,30 +1,59 @@
 import "./ui/styles.css";
 import { APP_NAME, APP_VERSION, CONFIG } from "./core/config.js";
 import { bus } from "./core/eventBus.js";
-import { Events, Exercise, emptyPoseResult } from "./core/types.js";
+import { Command, Events, Exercise, FlowDirection, emptyFlowResult, emptyPoseResult } from "./core/types.js";
 import { createSessionManager, wireSessionBus } from "./logic/index.js";
 import { createAudioModule } from "./modules/audio/audioModule.js";
 import { extractAudioFeatures } from "./modules/audio/dsp.js";
 import { createMicStream } from "./modules/audio/micStream.js";
 import { createVad } from "./modules/audio/vad.js";
+import { createFlowModule } from "./modules/flow/index.js";
 import { createPoseModule } from "./modules/pose/index.js";
 import {
   createAudioDebugView,
   createPoseStageView,
   createStatusPanelView,
 } from "./ui/index.js";
+import { validateVideoFile } from "./ui/videoUploadHelper.js";
 
 const appStatusEl = document.getElementById("app-status");
-appStatusEl.textContent = `${APP_NAME} v${APP_VERSION}: Pose, Audio, & SessionManager terhubung via event bus.`;
+appStatusEl.textContent = `${APP_NAME} v${APP_VERSION}: Pose, Optical Flow, Audio, & SessionManager terhubung via event bus.`;
 
 let activeVadOnlyMic = null;
 let simPoseTs = 1000;
+let activeVideoUrl = null;
+let hasTriggeredAutoFlowPreload = false;
 
 const sessionManager = createSessionManager({ eventBus: bus });
 wireSessionBus({ eventBus: bus, sessionManager });
 
+function revokeActiveVideoUrl() {
+  if (activeVideoUrl) {
+    URL.revokeObjectURL(activeVideoUrl);
+    activeVideoUrl = null;
+  }
+}
+
+function closeUploadedVideo() {
+  if (poseModule.getSourceMode() === "video") {
+    poseModule.stop();
+  }
+  flowModule.reset();
+  if (video.src) {
+    video.pause();
+    video.removeAttribute("src");
+    video.load();
+  }
+  revokeActiveVideoUrl();
+  poseStage.setVideoMode(false);
+  poseStage.setVideoPlaybackState(false, 0, 0);
+  poseStage.setFps(0);
+  poseStage.setAngles(null);
+}
+
 const poseStage = createPoseStageView({
   onStartCamera: async () => {
+    closeUploadedVideo();
     poseStage.setCameraRunning(true);
     try {
       await poseModule.start();
@@ -34,9 +63,117 @@ const poseStage = createPoseStageView({
   },
   onStopCamera: () => {
     poseModule.stop();
+    flowModule.reset();
     poseStage.setCameraRunning(false);
     poseStage.setFps(0);
     poseStage.setAngles(null);
+  },
+  onSelectVideoFile: async (file) => {
+    const check = validateVideoFile(file);
+    if (!check.ok) {
+      poseStage.setStatus(check.error, "err");
+      audioPanel.appendLog(`Upload video ditolak: ${check.error}`);
+      return;
+    }
+
+    poseModule.stop();
+    poseStage.setCameraRunning(false);
+    flowModule.reset();
+    revokeActiveVideoUrl();
+
+    activeVideoUrl = URL.createObjectURL(file);
+    video.srcObject = null;
+    video.loop = false;
+    video.src = activeVideoUrl;
+    poseStage.setVideoMode(true, check.name);
+    poseStage.setStatus(`Memuat video "${check.name}"...`, "warn");
+
+    const waitReady = new Promise((resolve, reject) => {
+      const onLoaded = () => {
+        cleanup();
+        resolve();
+      };
+      const onError = () => {
+        cleanup();
+        reject(new Error("Berkas video tidak dapat diputar oleh browser."));
+      };
+      const cleanup = () => {
+        video.removeEventListener("loadedmetadata", onLoaded);
+        video.removeEventListener("error", onError);
+      };
+      video.addEventListener("loadedmetadata", onLoaded, { once: true });
+      video.addEventListener("error", onError, { once: true });
+    });
+
+    try {
+      await waitReady;
+      await poseModule.startVideoSource();
+      poseStage.setVideoPlaybackState(false, 0, video.duration || 0);
+      poseModule.processFrame(performance.now(), { force: true });
+      audioPanel.appendLog(`Video uji dimuat (I4): ${check.name}`);
+      if (!hasTriggeredAutoFlowPreload) {
+        hasTriggeredAutoFlowPreload = true;
+        void triggerFlowPreload("mode uji video");
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Gagal memutar video uji.";
+      poseStage.setStatus(msg, "err");
+      audioPanel.appendLog(`Error video upload: ${msg}`);
+      closeUploadedVideo();
+    }
+  },
+  onToggleVideoPlay: async () => {
+    if (!activeVideoUrl) return;
+    if (video.paused || video.ended) {
+      if (video.ended) {
+        video.currentTime = 0;
+        poseModule.resetVideoFrameClock();
+        flowModule.reset();
+      }
+      try {
+        await video.play();
+        poseStage.setVideoPlaybackState(true, video.currentTime, video.duration || 0);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : "Gagal memutar video.";
+        poseStage.setStatus(msg, "err");
+      }
+    } else {
+      video.pause();
+      poseStage.setVideoPlaybackState(false, video.currentTime, video.duration || 0);
+    }
+  },
+  onReplayVideo: async () => {
+    if (!activeVideoUrl) return;
+    video.pause();
+    video.currentTime = 0;
+    poseModule.resetVideoFrameClock();
+    flowModule.reset();
+    sessionManager.handleCommand(Command.RESET);
+    try {
+      await video.play();
+      poseStage.setVideoPlaybackState(true, 0, video.duration || 0);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Gagal mengulang video.";
+      poseStage.setStatus(msg, "err");
+    }
+  },
+  onCloseVideo: () => {
+    closeUploadedVideo();
+    poseStage.setStatus("Kamera belum dinyalakan.", "warn");
+  },
+  onToggleFlowOverlay: (visible) => {
+    flowModule.setOverlayVisible(visible);
+  },
+  onToggleFlowValidation: (enabled) => {
+    sessionManager.setFlowValidation(enabled);
+    audioPanel.appendLog(
+      `Validasi Pose+Flow (I3) ${enabled ? "diaktifkan" : "dinonaktifkan (mode Pose saja)"}.`,
+    );
+  },
+  onToggleLightMode: (enabled) => {
+    CONFIG.lightMode = Boolean(enabled);
+    flowModule.reset();
+    audioPanel.appendLog(`Mode Ringan (R2) ${enabled ? "aktif" : "nonaktif"}.`);
   },
 });
 
@@ -80,6 +217,8 @@ const audioPanel = createAudioDebugView({
           });
         },
         onError: (msg) => {
+          activeVadOnlyMic = null;
+          audioPanel.setButtonsRunning(false);
           audioPanel.setAudioStatus({ state: "error", message: msg });
         },
       });
@@ -99,6 +238,18 @@ const audioPanel = createAudioDebugView({
       await audioModule.stop();
     }
     audioPanel.setButtonsRunning(false);
+  },
+  onPreloadModel: () => {
+    void triggerModelPreload("manual");
+  },
+  onDisposeModel: async () => {
+    if (activeVadOnlyMic) {
+      await activeVadOnlyMic.stop();
+      activeVadOnlyMic = null;
+    }
+    await audioModule.dispose();
+    audioPanel.setButtonsRunning(false);
+    audioPanel.appendLog("Model Vosk dilepas dari memori Worker.");
   },
   onSimulateTranscript: (text) => {
     audioModule.handleTranscript(text);
@@ -133,10 +284,30 @@ const audioPanel = createAudioDebugView({
       return p;
     };
 
+    const buildFlow = (phaseKind, ts) => {
+      const f = emptyFlowResult(ts);
+      if (phaseKind === "reset") {
+        f.valid = false;
+        f.direction = FlowDirection.NONE;
+        return f;
+      }
+      f.valid = true;
+      f.magnitude = 2.0;
+      if (exercise === Exercise.JUMPING_JACK) {
+        f.direction = phaseKind === "active" ? FlowDirection.OUT : FlowDirection.IN;
+      } else {
+        f.direction = phaseKind === "active" ? FlowDirection.DOWN : FlowDirection.UP;
+        f.dy = phaseKind === "active" ? 2.0 : -2.0;
+      }
+      return f;
+    };
+
     for (const kind of ["rest", "active", "rest"]) {
       simPoseTs += 500;
+      bus.emit(Events.FLOW, buildFlow(kind, simPoseTs));
       bus.emit(Events.POSE, buildPose(kind, simPoseTs));
     }
+    bus.emit(Events.FLOW, buildFlow("reset", simPoseTs));
   },
   onToggleRecording: () => {
     if (poseModule.isRecording()) {
@@ -155,20 +326,85 @@ const audioPanel = createAudioDebugView({
   },
 });
 
-const { video, canvas } = poseStage.getElements();
+const { video, canvas, flowCanvas } = poseStage.getElements();
+let modelAvailable = false;
+let hasTriggeredAutoPreload = false;
+
+const flowModule = createFlowModule({
+  video,
+  canvas: flowCanvas,
+  eventBus: bus,
+  onStatus: ({ state, message, detail }) => {
+    if (state === "loading") {
+      poseStage.setFlowStatus("Flow: Memuat OpenCV...", "warn");
+    } else if (state === "ready") {
+      poseStage.setFlowStatus("Flow: Siap", "ok");
+    } else if (state === "disabled") {
+      poseStage.setFlowStatus("Flow: Nonaktif", "muted");
+    } else if (state === "error") {
+      if (detail?.phase === "frame") {
+        audioPanel.appendLog(`Frame Optical Flow dilewati: ${message}`);
+      } else {
+        poseStage.setFlowStatus("Flow: Off (Mode Pose)", "err", FlowDirection.NONE, message);
+        audioPanel.appendLog(`Optical Flow nonaktif: ${message}`);
+      }
+    }
+  },
+  onFlow: (flowResult) => {
+    if (!flowResult?.valid) return;
+    poseStage.setFlowStatus(
+      `Flow: ${flowResult.direction} (${flowResult.magnitude.toFixed(2)})`,
+      flowResult.direction === FlowDirection.NONE ? "muted" : "ok",
+      flowResult.direction,
+    );
+  },
+});
+
 const poseModule = createPoseModule({
   video,
   canvas,
   eventBus: bus,
-  onStatus: ({ state, message }) => {
+  onStatus: ({ state, message, detail }) => {
     const level = state === "error" ? "err" : state === "running" ? "ok" : "warn";
     poseStage.setStatus(message, level);
+    if (state === "running" && detail?.delegate) {
+      audioPanel.appendLog(`MediaPipe Pose delegate aktif: ${detail.delegate}`);
+    }
+    if (
+      state === "running" &&
+      CONFIG.audio.autoPreloadOnCameraStart &&
+      modelAvailable &&
+      !hasTriggeredAutoPreload
+    ) {
+      hasTriggeredAutoPreload = true;
+      void triggerModelPreload("setelah kamera aktif");
+    }
+    if (state === "running" && !hasTriggeredAutoFlowPreload) {
+      hasTriggeredAutoFlowPreload = true;
+      void triggerFlowPreload("setelah kamera aktif");
+    }
   },
   onFps: (fps) => {
     poseStage.setFps(fps);
   },
   onAngles: (angles) => {
     poseStage.setAngles(angles);
+  },
+  onBeforePose: (nowMs) => {
+    flowModule.processFrame(nowMs);
+  },
+  onVideoDimensions: ({ width, height }) => {
+    if (flowCanvas) {
+      flowCanvas.width = width;
+      flowCanvas.height = height;
+    }
+  },
+  onUnexpectedStop: (message) => {
+    poseStage.setCameraRunning(false);
+    poseStage.setFps(0);
+    poseStage.setAngles(null);
+    flowModule.reset();
+    audioPanel.appendLog(`Sesi video/kamera berhenti: ${message}`);
   },
   onPoseDetected: (detected) => {
     if (detected) {
@@ -182,10 +418,40 @@ const poseModule = createPoseModule({
   },
 });
 
+video.addEventListener("timeupdate", () => {
+  if (activeVideoUrl) {
+    poseStage.setVideoPlaybackState(!video.paused && !video.ended, video.currentTime, video.duration || 0);
+  }
+});
+
+video.addEventListener("ended", () => {
+  if (activeVideoUrl) {
+    poseStage.setVideoPlaybackState(false, video.duration || video.currentTime, video.duration || 0);
+    poseStage.setStatus("Video uji selesai diputar.", "ok");
+  }
+});
+
+video.addEventListener("seeked", () => {
+  if (activeVideoUrl) {
+    poseModule.resetVideoFrameClock();
+    flowModule.reset();
+  }
+});
+
 const audioModule = createAudioModule({
   eventBus: bus,
   onStatus: (status) => {
     audioPanel.setAudioStatus(status);
+    if (status.state === "error" && !audioModule.isRunning() && !activeVadOnlyMic) {
+      audioPanel.setButtonsRunning(false);
+    }
+    if (status.state === "model_ready" && status.detail) {
+      const { loadTimeMs, grammarActive } = status.detail;
+      const dur = Number.isFinite(loadTimeMs) ? `${loadTimeMs} ms` : "-";
+      audioPanel.appendLog(
+        `Model Vosk siap (${dur}, grammar: ${grammarActive ? "aktif" : "penuh"}).`,
+      );
+    }
   },
   onFrameMetrics: (metrics) => {
     audioPanel.updateMetrics(metrics);
@@ -216,6 +482,7 @@ bus.on(Events.COMMAND, ({ command, transcript }) => {
 bus.on(Events.SESSION, (state) => {
   statusPanel.render(state);
   poseStage.setExerciseHint(state.exercise);
+  poseStage.setEvalPredictedReps(state.reps);
 });
 
 bus.on(Events.REP, ({ exercise, count }) => {
@@ -228,32 +495,62 @@ statusPanel.render(initial);
 poseStage.setExerciseHint(initial.exercise);
 
 /**
- * Cek ketersediaan file model Vosk di public/models/ lalu lakukan preload non-blocking
- * di latar belakang agar saat tombol mic ditekan model sudah siap tanpa menunggu lama.
+ * Muat model Vosk tanpa memblokir UI (dipicu setelah kamera aktif atau tombol Preload Model).
+ * @param {string} reason
  */
-async function scheduleVoskPreload() {
+async function triggerModelPreload(reason) {
+  try {
+    const stats = await audioModule.preload();
+    return stats;
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : "Gagal memuat model suara.";
+    audioPanel.appendLog(`Preload gagal (${reason}): ${msg}`);
+    return null;
+  }
+}
+
+async function triggerFlowPreload(reason) {
+  try {
+    await flowModule.preload();
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : "Gagal memuat OpenCV.js.";
+    audioPanel.appendLog(`Preload OpenCV gagal (${reason}): ${msg}`);
+  }
+}
+
+/**
+ * Cek ketersediaan arsip model Vosk di public/models/ tanpa langsung memuat ~300 MB RAM
+ * sebelum pengguna menekan kamera/Preload/Mic.
+ */
+async function checkModelAvailability() {
   try {
     const res = await fetch(CONFIG.audio.modelUrl, { method: "HEAD" });
     const contentType = res.headers.get("content-type") ?? "";
     const isHtmlFallback = contentType.includes("text/html");
     if (!res.ok || isHtmlFallback) {
+      modelAvailable = false;
+      audioPanel.setModelAvailable(false);
       audioPanel.setModelBadge("Model Vosk belum ada", "warn");
       return;
     }
 
-    audioPanel.setModelBadge("Preload model Vosk...", "warn");
-    await audioModule.preload();
+    modelAvailable = true;
+    audioPanel.setModelAvailable(true);
+    if (!hasTriggeredAutoPreload && !audioModule.getEngineStats().ready) {
+      audioPanel.setModelBadge("Model siap dimuat (hemat RAM)", "muted");
+    }
   } catch {
+    modelAvailable = false;
+    audioPanel.setModelAvailable(false);
     audioPanel.setModelBadge("Model Vosk belum siap", "warn");
   }
 }
 
-const runPreload = () => {
-  void scheduleVoskPreload();
-};
+void checkModelAvailability();
 
-if (typeof globalThis.requestIdleCallback === "function") {
-  globalThis.requestIdleCallback(runPreload, { timeout: 1200 });
-} else {
-  setTimeout(runPreload, 400);
-}
+globalThis.addEventListener("pagehide", () => {
+  revokeActiveVideoUrl();
+  flowModule.dispose();
+  poseModule.dispose();
+  void audioModule.dispose();
+});

@@ -22,22 +22,66 @@
             <div class="row">
               <button id="btn-start-camera" class="primary" type="button">Nyalakan Kamera</button>
               <button id="btn-stop-camera" class="danger" type="button" disabled>Hentikan Kamera</button>
+              <button id="btn-upload-video" type="button">Uji Video (I4)</button>
+              <input
+                id="input-video-file"
+                type="file"
+                accept="video/mp4,video/webm,video/quicktime"
+                class="hidden"
+                aria-label="Pilih video uji lokal"
+              />
             </div>
           </div>
 
-          <div class="stage">
+          <div id="stage-container" class="stage">
             <video id="video" playsinline muted></video>
+            <canvas id="flow-overlay"></canvas>
             <canvas id="overlay"></canvas>
           </div>
 
           <div class="status-bar">
             <span id="pose-status" class="status-warn">Kamera belum dinyalakan.</span>
-            <span id="pose-fps" class="fps">- FPS</span>
+            <div class="row" style="gap: 6px">
+              <span id="flow-badge" class="badge">Flow: Menunggu</span>
+              <span id="pose-fps" class="fps">- FPS</span>
+            </div>
+          </div>
+
+          <div id="video-bar" class="video-bar hidden">
+            <div class="row" style="justify-content: space-between">
+              <span class="stat-label">Video uji: <strong id="video-filename">-</strong></span>
+              <span id="video-time" class="fps">00:00 / 00:00</span>
+            </div>
+            <div class="row" style="margin-top: 8px">
+              <button id="btn-video-play" class="primary" type="button">Putar</button>
+              <button id="btn-video-replay" type="button">Ulang</button>
+              <button id="btn-video-close" class="danger" type="button">Tutup Video</button>
+              <label class="inline-field">
+                <span>GT (T3):</span>
+                <input id="input-gt-reps" type="number" min="0" step="1" placeholder="mis. 10" />
+              </label>
+              <span id="video-eval-text" class="stat-label">-</span>
+            </div>
+          </div>
+
+          <div class="row toggle-row">
+            <label class="toggle-item">
+              <input id="chk-flow-overlay" type="checkbox" checked />
+              <span>Visualisasi Flow (A11)</span>
+            </label>
+            <label class="toggle-item">
+              <input id="chk-flow-validation" type="checkbox" checked />
+              <span>Validasi Pose+Flow (I3)</span>
+            </label>
+            <label class="toggle-item">
+              <input id="chk-light-mode" type="checkbox" />
+              <span>Mode Ringan (R2)</span>
+            </label>
           </div>
 
           <p id="camera-hint" class="hint"></p>
 
-          <details>
+          <details id="angles-details">
             <summary>Sudut sendi (untuk debugging)</summary>
             <div class="angles">
               <div><span>Siku kiri</span><b id="angle-lelbow">-</b></div>
@@ -115,6 +159,11 @@
               <button id="btn-stop-audio" class="danger" type="button" disabled>Hentikan Mic</button>
             </div>
 
+            <div class="row">
+              <button id="btn-preload-model" type="button" disabled>Preload Model</button>
+              <button id="btn-dispose-model" type="button" disabled>Lepas Model (~300 MB)</button>
+            </div>
+
             <p id="audio-status-detail" class="hint">
               Klik tombol di atas untuk memulai (user gesture diperlukan untuk AudioContext).
             </p>
@@ -127,7 +176,7 @@
                 <span id="vad-badge" class="badge">Diam</span>
               </div>
               <div class="meter-wrap">
-                <div id="rms-bar" class="meter-bar"></div>
+                <div id="rms-bar" class="meter-bar meter-transform"></div>
               </div>
             </div>
 

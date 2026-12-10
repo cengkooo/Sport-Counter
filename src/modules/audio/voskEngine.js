@@ -1,10 +1,10 @@
-import { createModel } from "vosk-browser";
 import { CONFIG } from "../../core/config.js";
 import { COMMAND_GRAMMAR } from "./commandMatcher.js";
 
 /**
- * Selesaikan URL model ke URL absolut agar fetch di dalam Web Worker blob: vosk-browser
- * tetap mengarah ke origin dan sub-path aplikasi yang benar.
+ * Selesaikan URL model ke URL absolut yang kanonik (tanpa query/hash/index.html)
+ * agar cache IndexedDB (IDBFS) vosk-browser selalu mengenai key yang sama
+ * dan tidak mengekstrak ulang model ~70 MB saat parameter URL berubah.
  * @param {string} modelUrl
  * @returns {string}
  */
@@ -12,7 +12,11 @@ export function resolveModelUrl(modelUrl) {
   if (!modelUrl) return modelUrl;
   if (/^(https?:|blob:|data:)/i.test(modelUrl)) return modelUrl;
   if (globalThis.location?.href) {
-    return new URL(modelUrl, globalThis.location.href).href;
+    const base = new URL(globalThis.location.href);
+    base.search = "";
+    base.hash = "";
+    base.pathname = base.pathname.replace(/\/index\.html$/i, "/");
+    return new URL(modelUrl, base.href).href;
   }
   return modelUrl;
 }
@@ -32,7 +36,14 @@ export function createVoskEngine(options = {}) {
   const modelUrl = options.modelUrl ?? CONFIG.audio.modelUrl;
   const grammar = options.grammar === undefined ? COMMAND_GRAMMAR : options.grammar;
   const logLevel = options.logLevel ?? -1;
-  const createModelFn = options.createModelFn ?? createModel;
+  let createModelFn = options.createModelFn ?? null;
+
+  async function resolveCreateModel() {
+    if (createModelFn) return createModelFn;
+    const mod = await import("vosk-browser");
+    createModelFn = mod.createModel;
+    return createModelFn;
+  }
 
   let model = null;
   let recognizer = null;
@@ -52,8 +63,9 @@ export function createVoskEngine(options = {}) {
 
     loadPromise = (async () => {
       const resolvedUrl = resolveModelUrl(modelUrl);
+      const createModelImpl = await resolveCreateModel();
       const t0 = performance.now();
-      model = await createModelFn(resolvedUrl, logLevel);
+      model = await createModelImpl(resolvedUrl, logLevel);
       loadTimeMs = Math.round(performance.now() - t0);
 
       if (Array.isArray(grammar) && grammar.length > 0) {
