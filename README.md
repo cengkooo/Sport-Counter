@@ -2,17 +2,17 @@
 
 # Exercise Repetition Counter
 
-Penghitung repetisi olahraga — **squat**, **push-up**, dan **jumping jack** — yang berjalan di dalam peramban. Cukup nyalakan kamera & mikrofon, lalu berolahraga di depan layar: sistem menghitung repetisi otomatis, menampilkan hitungan sebagai HUD melayang, dan menerima perintah suara tanpa perlu menyentuh layar.
+Penghitung repetisi olahraga (**squat**, **push-up**, dan **jumping jack**) yang berjalan langsung di peramban dalam tampilan **layar penuh (*full-screen*)** dengan seluruh tombol, status, dan penghitung tampil sebagai **HUD *glassmorphism* melayang**. Nyalakan kamera dan mikrofon, lalu berolahraga di depan layar: sistem menghitung repetisi otomatis, menampilkan hitungan di pojok kiri atas, dan menerima 9 perintah suara tanpa perlu menyentuh layar.
 
-Tiga modalitas digabung dan divalidasi silang: **pose** (MediaPipe Pose Landmarker), **gerak** (optical flow Farneback), dan **suara** (Web Speech API dengan cadangan Vosk offline). Semua pengolahan citra terjadi di perangkat pengguna — tidak ada frame yang dikirim ke server.
+Tiga modalitas digabung dan divalidasi silang: **pose** (MediaPipe Pose Landmarker), **gerak** (optical flow Farneback), dan **suara** (Web Speech API dengan cadangan Vosk offline). Seluruh pengolahan citra berjalan lokal di perangkat pengguna tanpa mengirim frame video ke server.
 
 **Tugas Besar Sistem Teknologi Multimedia (IF25-40305) — Institut Teknologi Sumatera.**
 
-<!-- TODO(GIF): rekam demo 5-10 detik (nyalakan kamera → ucapkan "start" → lakukan 3 squat → "switch push up"),
-     simpan sebagai docs/demo.gif (lebar ~800 px, ukuran < 5 MB), lalu ganti baris gambar di bawah ini. -->
-![Tampilan aplikasi](docs/tampilan-aplikasi.png)
+## Tampilan Aplikasi
 
-> *Gambar di atas adalah tangkapan layar antarmuka. Ganti dengan `docs/demo.gif` setelah rekaman demo tersedia.*
+| Desktop (Full-Screen HUD) | Mobile (Responsif) |
+|---|---|
+| ![Tampilan desktop full-screen dengan HUD glassmorphism melayang](docs/desktop.png) | ![Tampilan mobile responsif dengan HUD glassmorphism melayang](docs/mobile.png) |
 
 ---
 
@@ -31,10 +31,11 @@ Aturan kerja: setiap orang memakai cabang sendiri (`feat/vision-*` untuk A, `fea
 ## Cara Pakai
 
 1. Buka **https://sport-counter.vercel.app/** memakai **Chrome atau Edge** (Firefox belum mendukung Web Speech API).
-2. Klik **Nyalakan Kamera**, lalu **izinkan kamera dan mikrofon** saat peramban meminta.
-3. Tunggu baris status menunjukkan **`Suara: siap (Web Speech)`**.
-4. Klik **Mulai**, lalu berolahraga. Hitungan muncul melayang di kiri atas layar.
-5. Ganti olahraga lewat suara (mis. *"switch push up"*), akhiri dengan *"stop"*.
+2. Klik **Nyalakan Kamera** pada dock HUD bawah, lalu **izinkan kamera dan mikrofon** saat peramban meminta.
+3. Tunggu pill status di kanan atas menunjukkan **`Suara: siap (Web Speech)`** atau **`Suara: siap (Vosk offline)`**.
+4. Pilih latihan dari dock bawah (**Squat**, **Push-up**, **Jumping Jack**), lalu klik tombol shutter **Mulai** (atau ucapkan `"start"`). Hitungan muncul melayang di kiri atas layar.
+5. Kendalikan sesi (`pause`, `resume`, `reset`, `how many`, `stop`) atau ganti latihan lewat ucapan maupun tombol HUD melayang.
+6. Klik tombol **Panel** di dock kanan untuk membuka laci *glassmorphism* berisi panduan kamera, kontrol **Audio & Voice**, **Sudut sendi**, toggle **Optical Flow / Pose+Flow / Mode Ringan**, alat uji developer, serta **Log Event**. Untuk menguji video rekaman lokal (`.mp4`/`.webm`/`.mov`) beserta evaluasi *Ground Truth*, klik **Uji Video (I4)** di dock.
 
 ### Perintah suara
 
@@ -105,16 +106,17 @@ Setiap efek di antarmuka hanya muncul kalau ada pemicu tertentu, sehingga tidak 
 | 2 | Panah visualisasi optical flow | Toggle **Visualisasi Flow** aktif **dan** `FlowResult.valid === true` | `flowAnalyzer.drawFlowOverlay` |
 | 3 | Bunyi *beep* 880 Hz / 110 ms | Event `REP` — satu repetisi dinyatakan sah | `audioFeedback.playBeep` |
 | 4 | Balasan suara (TTS) | Perintah suara diterima, atau tombol perintah ditekan | `audioFeedback.speak` |
-| 5 | HUD berkedip hijau | Event `REP` (bersamaan dengan beep) | `statusPanelView.flashRep` |
+| 5 | HUD berkedip hijau & bola 🏀 memantul | Event `REP` (bersamaan dengan beep) | `statusPanelView.flashRep` |
 | 6 | Bilah kalibrasi push-up | Status sesi `ACTIVE` **dan** `calibrating === true` (20 frame kalibrasi) | `sessionManager` → `statusPanelView` |
 | 7 | Teks pemberitahuan (*notice*) | Gerakan belum penuh, sesi dijeda, hitungan di-reset, atau olahraga diganti | `sessionManager.handleCommand` |
 | 8 | Badge status Flow | Perubahan status `FlowModule`: memuat / siap / nonaktif / galat | `flowModule.onStatus` |
 | 9 | Baris `Suara: …` | Perubahan status `AudioModule`: memuat model / siap / sambung ulang / galat | `audioModule.onStatus` |
 | 10 | Baris status kamera | Status `PoseModule`: berjalan, `"Pose terdeteksi"`, `"Badan tidak terdeteksi"` | `poseModule.onStatus` |
 | 11 | Angka FPS | Pembaruan berkala dari loop pose | `poseModule.onFps` |
-| 12 | Nilai sudut sendi | Hanya saat lipatan **Sudut sendi (debug)** dibuka | `poseStageView.setAngles` |
-| 13 | Log event | Setiap event `COMMAND` dan `REP` | `bus.on(Events.COMMAND / Events.REP)` |
-| 14 | Bilah RMS (panel teknis) | Setiap frame audio 30 ms diproses (khusus mesin Vosk) | `audioModule.onFrameMetrics` |
+| 12 | Nilai sudut sendi | Hanya saat lipatan **Sudut sendi (untuk debugging)** di dalam Panel dibuka | `poseStageView.setAngles` |
+| 13 | Log event & highlight tombol suara | Setiap event `COMMAND` dan `REP` (perintah suara memicu efek tekan tombol) | `bus.on(Events.COMMAND / Events.REP)` |
+| 14 | Ring suara shutter & bilah RMS | Mikrofon aktif (`listening`/`Bicara`) dan pemrosesan frame audio 30 ms | `audioDebugView.updateMetrics` |
+| 15 | Trofi 🏆 selesai latihan | Sesi dihentikan (`stop`) dengan jumlah repetisi lebih dari 0 | `statusPanelView.showStopCelebration` |
 
 ---
 
@@ -156,8 +158,7 @@ flowchart LR
 
 **Aturan yang dipegang:** setiap modul hanya boleh berkomunikasi lewat `EventBus`; `src/core/types.js` adalah satu-satunya kontrak data; dan semua ambang tinggal di `src/core/config.js`.
 
-> ✍️ **alasan menggunakan pipeline ini:** 
-Karena Memiliki 2 input yang berbeda, yaitu input gambar/video melalui kamera dan suara melalui mic, kita menggunakan pendekatan EventBuzz agar ngerjain tugasnya bisa paralel, kemudian pemilihan optical flow sebagai penambah validator gerakan juga sebagai penguat keyakinan dari deteksi gerakan melalui ambang sudut pose dari landmark. Dan untuk audio, karena untuk tujuan ringan maka gerbang pertama menggunakan web speech api, namun jika tidak ada wifi, disarankan untuk menginstall model vosk small untuk voice command sederhana
+> **Alasan perancangan pipeline:** aplikasi menerima dua masukan yang berjalan berbarengan, yaitu citra video dari kamera dan sinyal suara dari mikrofon. Pola `EventBus` membuat modul pose, optical flow, dan audio dapat bekerja paralel tanpa saling mengunci. Optical flow melengkapi estimasi sudut pose sebagai validasi arah gerakan, sedangkan jalur suara mendahulukan Web Speech API yang ringan lalu otomatis beralih ke model Vosk offline saat koneksi atau layanan peramban gagal.
 
 ---
 
@@ -171,7 +172,7 @@ Diukur pada Chrome desktop, jendela 1440×900, memakai penghitung FPS internal m
 | Anggaran waktu per frame | 1000 / FPS | ± 28 ms |
 | Optical flow per frame @ 160×120 | Pewaktu internal | **8,4 ms** |
 | Optical flow per frame @ 320×240 (sebelum optimasi) | Pewaktu internal | 35,1 ms |
-| Ukuran entry JS produksi | Vite build | 208,01 kB (gzip 65,56 kB) |
+| Ukuran entry JS produksi | Vite build | 214,86 kB (gzip 67,85 kB) |
 | Chunk Vosk (dimuat *lazy*) | Vite build | 5.785,88 kB (gzip 2.384,38 kB) |
 | VAD *hangover* (finalisasi ujaran) | Konfigurasi | 240 ms |
 | Jeda anti-duplikat perintah | Konfigurasi | 800 ms |
@@ -226,7 +227,7 @@ Dibantu AI (asisten pengkodean), dan tetap ditinjau serta diuji oleh tim:
 | Perbaikan *feedback loop* TTS | Menemukan bahwa balasan suara sistem terbaca ulang sebagai perintah, lalu membisukan transkrip + mengganti kalimat balikan menjadi kata netral |
 | Ketahanan sesi Web Speech | Toleransi galat sesaat (3× berturut-turut) dan jeda coba-ulang bertahap, menggantikan perilaku lama yang langsung memuat Vosk |
 | Tenggat pemuatan Vosk | Menambahkan *timeout* 180 detik agar tidak menggantung tanpa akhir, plus penghitung detik di antarmuka |
-| Penataan antarmuka | Merestrukturisasi `index.html`/`styles.css` menjadi layar penuh, HUD melayang, dan panel petunjuk 20% |
+| Penataan antarmuka | Merestrukturisasi `index.html`/`styles.css` menjadi kanvas layar penuh dengan seluruh tombol & kontrol sebagai HUD *glassmorphism* melayang serta laci panel responsif (desktop & mobile) |
 | Unit test regresi | Menambahkan `tests/voiceFeedbackLoop.test.js` dan `tests/audioEngineFallback.test.js` |
 | Dokumentasi | Menyusun tabel efek–pemicu, tabel FPS/latensi, dan bagian keterbatasan di README ini |
 | Laporan LaTeX | Merapikan galat `\hline` di dalam sel tabel serta memperbaiki lebar kolom tabel ketahanan |

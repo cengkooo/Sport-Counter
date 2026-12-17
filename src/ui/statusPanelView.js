@@ -12,17 +12,28 @@ const EXERCISE_TO_SWITCH_COMMAND = Object.freeze({
   [Exercise.JUMPING_JACK]: Command.SWITCH_JUMPING_JACK,
 });
 
+const ACTIVE_PHASES = new Set([
+  "GOING_DOWN",
+  "BOTTOM",
+  "GOING_UP",
+  "OPENING",
+  "OPEN",
+  "CLOSING",
+]);
+
 /**
- * Panel status sesi (U2) dan tombol kontrol terpisah (Pilih Olahraga, Mulai, Jeda, Reset, Stop).
+ * Panel status sesi (U2), segmented latihan, shutter, dan tombol kontrol sesi.
  *
  * @param {Object} options
  * @param {(command: string) => void} options.onCommand
  */
 export function createStatusPanelView(options) {
+  const exerciseGroup = document.getElementById("exercise-buttons");
   const exerciseButtons = Array.from(
     document.querySelectorAll("#exercise-buttons button[data-exercise]"),
   );
   const btnStart = document.getElementById("btn-cmd-start");
+  const shutterLabel = document.getElementById("shutter-label");
   const btnPause = document.getElementById("btn-cmd-pause");
   const btnReset = document.getElementById("btn-cmd-reset");
   const btnStop = document.getElementById("btn-cmd-stop");
@@ -31,6 +42,8 @@ export function createStatusPanelView(options) {
   const statusEl = document.getElementById("session-status");
   const repsEl = document.getElementById("session-reps");
   const phaseEl = document.getElementById("session-phase");
+  const repBallEl = document.getElementById("hud-rep-ball");
+  const confettiEl = document.getElementById("hud-confetti");
   const lastCmdEl = document.getElementById("session-last-cmd");
   const noticeEl = document.getElementById("session-notice");
   const calibWrapEl = document.getElementById("calib-wrap");
@@ -38,6 +51,9 @@ export function createStatusPanelView(options) {
   const calibTextEl = document.getElementById("calib-text");
 
   let flashTimer = null;
+  let confettiTimer = null;
+  let voiceTimer = null;
+  let voiceHighlightedEl = null;
 
   for (const btn of exerciseButtons) {
     btn.addEventListener("click", () => {
@@ -46,10 +62,33 @@ export function createStatusPanelView(options) {
     });
   }
 
+  // Navigasi panah kiri/kanan sesuai kontrak radiogroup
+  exerciseGroup?.addEventListener("keydown", (e) => {
+    if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
+    const idx = exerciseButtons.indexOf(document.activeElement);
+    if (idx === -1) return;
+    e.preventDefault();
+    const delta = e.key === "ArrowRight" ? 1 : -1;
+    const nextBtn =
+      exerciseButtons[(idx + delta + exerciseButtons.length) % exerciseButtons.length];
+    nextBtn.focus();
+    const cmd = EXERCISE_TO_SWITCH_COMMAND[nextBtn.dataset.exercise];
+    if (cmd) options?.onCommand?.(cmd);
+  });
+
   btnStart.addEventListener("click", () => options?.onCommand?.(Command.START));
   btnPause.addEventListener("click", () => options?.onCommand?.(Command.PAUSE));
   btnReset.addEventListener("click", () => options?.onCommand?.(Command.RESET));
   btnStop.addEventListener("click", () => options?.onCommand?.(Command.STOP));
+
+  function updatePhaseClass(phase) {
+    phaseEl.classList.remove("phase-active", "phase-calib");
+    if (phase === "CALIBRATING") {
+      phaseEl.classList.add("phase-calib");
+    } else if (ACTIVE_PHASES.has(phase)) {
+      phaseEl.classList.add("phase-active");
+    }
+  }
 
   function render(state) {
     exerciseEl.textContent = EXERCISE_LABELS[state.exercise] ?? state.exercise;
@@ -62,11 +101,15 @@ export function createStatusPanelView(options) {
           : "stat-value";
 
     repsEl.textContent = String(state.reps ?? 0);
-    phaseEl.textContent = state.phase ?? "-";
+    const phase = state.phase ?? "-";
+    phaseEl.textContent = phase;
+    updatePhaseClass(phase);
     lastCmdEl.textContent = state.lastCommand ?? "-";
 
     for (const btn of exerciseButtons) {
-      btn.classList.toggle("active", btn.dataset.exercise === state.exercise);
+      const selected = btn.dataset.exercise === state.exercise;
+      btn.classList.toggle("active", selected);
+      btn.setAttribute("aria-checked", String(selected));
     }
 
     const isIdle = state.status === SessionStatus.IDLE;
@@ -74,10 +117,28 @@ export function createStatusPanelView(options) {
     const isPaused = state.status === SessionStatus.PAUSED;
 
     btnStart.disabled = isActive;
-    btnStart.textContent = isPaused ? "Lanjut" : "Mulai";
+    btnStart.classList.toggle("is-session-active", isActive);
+    const startText = isActive ? "Berjalan" : isPaused ? "Lanjut" : "Mulai";
+    if (shutterLabel) {
+      shutterLabel.textContent = startText;
+    } else {
+      btnStart.textContent = startText;
+    }
+    btnStart.title = isActive ? "Sesi sedang berjalan" : "";
+    btnStart.setAttribute(
+      "aria-label",
+      isActive ? "Sesi latihan sedang berjalan" : isPaused ? "Lanjutkan sesi" : "Mulai sesi latihan",
+    );
+
     btnPause.disabled = !isActive;
+    btnPause.title = isActive ? "" : "Jeda hanya aktif saat sesi berjalan";
+
     btnStop.disabled = isIdle;
-    btnReset.disabled = isIdle && (state.reps ?? 0) === 0;
+    btnStop.title = isIdle ? "Belum ada sesi yang berjalan" : "";
+
+    const resetDisabled = isIdle && (state.reps ?? 0) === 0;
+    btnReset.disabled = resetDisabled;
+    btnReset.title = resetDisabled ? "Hitungan masih 0 dan sesi belum berjalan" : "";
 
     if (state.calibrating) {
       calibWrapEl.classList.remove("hidden");
@@ -105,15 +166,79 @@ export function createStatusPanelView(options) {
     }
     repsEl.classList.add("flash");
     phaseEl.classList.add("flash");
+    if (repBallEl) {
+      repBallEl.classList.remove("is-bouncing");
+      void repBallEl.offsetWidth;
+      repBallEl.classList.add("is-bouncing");
+    }
     flashTimer = setTimeout(() => {
       repsEl.classList.remove("flash");
       phaseEl.classList.remove("flash");
+      if (repBallEl) {
+        repBallEl.classList.remove("is-bouncing");
+      }
       flashTimer = null;
+    }, 360);
+  }
+
+  function showStopCelebration() {
+    if (!confettiEl) return;
+    if (confettiTimer !== null) {
+      clearTimeout(confettiTimer);
+    }
+    confettiEl.classList.remove("is-showing");
+    void confettiEl.offsetWidth;
+    confettiEl.classList.add("is-showing");
+    confettiTimer = setTimeout(() => {
+      confettiEl.classList.remove("is-showing");
+      confettiTimer = null;
+    }, 1250);
+  }
+
+  function resolveCommandButton(command) {
+    switch (command) {
+      case Command.START:
+      case Command.RESUME:
+        return btnStart;
+      case Command.PAUSE:
+        return btnPause;
+      case Command.RESET:
+        return btnReset;
+      case Command.STOP:
+        return btnStop;
+      case Command.SWITCH_SQUAT:
+        return exerciseButtons.find((b) => b.dataset.exercise === Exercise.SQUAT) ?? null;
+      case Command.SWITCH_PUSHUP:
+        return exerciseButtons.find((b) => b.dataset.exercise === Exercise.PUSHUP) ?? null;
+      case Command.SWITCH_JUMPING_JACK:
+        return exerciseButtons.find((b) => b.dataset.exercise === Exercise.JUMPING_JACK) ?? null;
+      default:
+        return null;
+    }
+  }
+
+  function triggerVoiceHighlight(command) {
+    const target = resolveCommandButton(command);
+    if (!target) return;
+    if (voiceHighlightedEl) {
+      voiceHighlightedEl.classList.remove("is-voice-triggered");
+    }
+    if (voiceTimer !== null) {
+      clearTimeout(voiceTimer);
+    }
+    voiceHighlightedEl = target;
+    target.classList.add("is-voice-triggered");
+    voiceTimer = setTimeout(() => {
+      target.classList.remove("is-voice-triggered");
+      voiceHighlightedEl = null;
+      voiceTimer = null;
     }, 320);
   }
 
   return {
     render,
     flashRep,
+    showStopCelebration,
+    triggerVoiceHighlight,
   };
 }

@@ -1,7 +1,15 @@
 import "./ui/styles.css";
 import { APP_NAME, APP_VERSION, CONFIG } from "./core/config.js";
 import { bus } from "./core/eventBus.js";
-import { Command, Events, Exercise, FlowDirection, emptyFlowResult, emptyPoseResult } from "./core/types.js";
+import {
+  Command,
+  Events,
+  Exercise,
+  FlowDirection,
+  SessionStatus,
+  emptyFlowResult,
+  emptyPoseResult,
+} from "./core/types.js";
 import { createAudioFeedback, createSessionManager, wireSessionBus } from "./logic/index.js";
 import { createAudioModule } from "./modules/audio/audioModule.js";
 import { extractAudioFeatures } from "./modules/audio/dsp.js";
@@ -19,11 +27,21 @@ import { validateVideoFile } from "./ui/videoUploadHelper.js";
 const appStatusEl = document.getElementById("app-status");
 appStatusEl.textContent = `${APP_NAME} v${APP_VERSION}: Pose, Optical Flow, Audio, & SessionManager terhubung via event bus.`;
 const voiceStatusEl = document.getElementById("voice-status");
+const transcriptPillEl = document.getElementById("voice-transcript-pill");
+const btnPanelToggle = document.getElementById("btn-panel-toggle");
+const btnSheetClose = document.getElementById("btn-sheet-close");
+const panelDrawerEl = document.getElementById("panel-drawer");
+const sheetBackdropEl = document.getElementById("sheet-backdrop");
+const toastEl = document.getElementById("ui-toast");
 
 let activeVadOnlyMic = null;
 let simPoseTs = 1000;
 let activeVideoUrl = null;
 let hasTriggeredAutoFlowPreload = false;
+let transcriptTimer = null;
+let toastTimer = null;
+let lastActiveReps = 0;
+let prevSessionStatus = SessionStatus.IDLE;
 
 // Umpan balik audio dibuat di sini (bukan di dalam SessionManager) supaya status
 // "sedang bersuara" bisa dipakai membisukan mikrofon — mencegah suara sistem
@@ -32,6 +50,93 @@ const audioFeedback = createAudioFeedback();
 
 const sessionManager = createSessionManager({ eventBus: bus, feedback: audioFeedback });
 wireSessionBus({ eventBus: bus, sessionManager });
+
+function showToast(message) {
+  if (!toastEl || !message) return;
+  if (toastTimer !== null) {
+    clearTimeout(toastTimer);
+  }
+  toastEl.textContent = message;
+  toastEl.classList.remove("hidden");
+  toastTimer = setTimeout(() => {
+    toastEl.classList.add("hidden");
+    toastTimer = null;
+  }, 2200);
+}
+
+function showLiveTranscript(text, matched) {
+  if (!transcriptPillEl || !text) return;
+  if (transcriptTimer !== null) {
+    clearTimeout(transcriptTimer);
+  }
+  transcriptPillEl.textContent = matched ? `🎙 "${text}"` : `tidak dikenali: "${text}"`;
+  transcriptPillEl.classList.toggle("is-unmatched", !matched);
+  transcriptPillEl.classList.remove("hidden");
+  transcriptTimer = setTimeout(() => {
+    transcriptPillEl.classList.add("hidden");
+    transcriptTimer = null;
+  }, 2000);
+}
+
+// ===================== FLOATING PANEL DRAWER (DESKTOP & MOBILE) =====================
+function setPanelOpen(open) {
+  if (!panelDrawerEl || !sheetBackdropEl) return;
+  const next = Boolean(open);
+  panelDrawerEl.classList.toggle("is-open", next);
+  sheetBackdropEl.classList.toggle("is-open", next);
+  btnPanelToggle?.setAttribute("aria-expanded", String(next));
+}
+
+btnPanelToggle?.addEventListener("click", () => {
+  const isOpen = Boolean(panelDrawerEl?.classList.contains("is-open"));
+  setPanelOpen(!isOpen);
+});
+
+btnSheetClose?.addEventListener("click", () => setPanelOpen(false));
+sheetBackdropEl?.addEventListener("click", () => setPanelOpen(false));
+
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && panelDrawerEl?.classList.contains("is-open")) {
+    setPanelOpen(false);
+    btnPanelToggle?.focus();
+  }
+});
+
+// Tampilkan alasan tombol disabled saat di-tap pada perangkat sentuh / klik
+document.addEventListener("pointerup", (e) => {
+  if (!(e.target instanceof Element)) return;
+  if (e.target.closest("button:not(:disabled)")) return;
+  const container = e.target.closest(".dock, .session-card, .panel-drawer, .video-bar");
+  if (!container) return;
+  const disabledBtns = container.querySelectorAll("button:disabled[title]");
+  for (const btn of disabledBtns) {
+    const rect = btn.getBoundingClientRect();
+    if (
+      rect.width > 0 &&
+      rect.height > 0 &&
+      e.clientX >= rect.left &&
+      e.clientX <= rect.right &&
+      e.clientY >= rect.top &&
+      e.clientY <= rect.bottom &&
+      btn.title
+    ) {
+      showToast(btn.title);
+      break;
+    }
+  }
+});
+
+// Pastikan input di mobile sheet tidak tertutup keyboard virtual
+for (const inputId of ["sim-transcript", "input-gt-reps"]) {
+  const inputEl = document.getElementById(inputId);
+  inputEl?.addEventListener("focus", () => {
+    setTimeout(() => {
+      inputEl.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    }, 150);
+  });
+}
+
+setPanelOpen(false);
 
 function revokeActiveVideoUrl() {
   if (activeVideoUrl) {
@@ -81,7 +186,7 @@ const poseStage = createPoseStageView({
     const check = validateVideoFile(file);
     if (!check.ok) {
       poseStage.setStatus(check.error, "err");
-      audioPanel.appendLog(`Upload video ditolak: ${check.error}`);
+      audioPanel.appendLog(`Upload video ditolak: ${check.error}`, "danger");
       return;
     }
 
@@ -127,7 +232,7 @@ const poseStage = createPoseStageView({
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Gagal memutar video uji.";
       poseStage.setStatus(msg, "err");
-      audioPanel.appendLog(`Error video upload: ${msg}`);
+      audioPanel.appendLog(`Error video upload: ${msg}`, "danger");
       closeUploadedVideo();
     }
   },
@@ -200,7 +305,7 @@ const audioPanel = createAudioDebugView({
     } catch (err) {
       audioPanel.setButtonsRunning(false);
       const msg = err instanceof Error ? err.message : "Gagal memuat audio.";
-      audioPanel.appendLog(`Error audio: ${msg} (cek ${CONFIG.audio.modelUrl})`);
+      audioPanel.appendLog(`Error audio: ${msg} (cek ${CONFIG.audio.modelUrl})`, "danger");
     }
   },
   onStartVadOnly: async () => {
@@ -352,10 +457,10 @@ const flowModule = createFlowModule({
       poseStage.setFlowStatus("Flow: Nonaktif", "muted");
     } else if (state === "error") {
       if (detail?.phase === "frame") {
-        audioPanel.appendLog(`Frame Optical Flow dilewati: ${message}`);
+        audioPanel.appendLog(`Frame Optical Flow dilewati: ${message}`, "danger");
       } else {
         poseStage.setFlowStatus("Flow: Off (Mode Pose)", "err", FlowDirection.NONE, message);
-        audioPanel.appendLog(`Optical Flow nonaktif: ${message}`);
+        audioPanel.appendLog(`Optical Flow nonaktif: ${message}`, "danger");
       }
     }
   },
@@ -413,7 +518,7 @@ const poseModule = createPoseModule({
     poseStage.setFps(0);
     poseStage.setAngles(null);
     flowModule.reset();
-    audioPanel.appendLog(`Sesi video/kamera berhenti: ${message}`);
+    audioPanel.appendLog(`Sesi video/kamera berhenti: ${message}`, "danger");
   },
   onPoseDetected: (detected) => {
     if (detected) {
@@ -471,6 +576,7 @@ const audioModule = createAudioModule({
     audioPanel.updateMetrics(metrics);
   },
   onTranscript: ({ transcript, matched, ignored }) => {
+    showLiveTranscript(transcript, Boolean(matched));
     if (!matched) {
       audioPanel.appendLog(`Diabaikan: "${transcript}"`);
     } else if (ignored) {
@@ -497,10 +603,28 @@ bus.on(Events.POSE, () => {
 
 bus.on(Events.COMMAND, ({ command, transcript }) => {
   const source = transcript ? `dari "${transcript}"` : "tombol";
-  audioPanel.appendLog(`Events.COMMAND -> ${command} (${source})`);
+  audioPanel.appendLog(`Events.COMMAND -> ${command} (${source})`, transcript ? "accent" : "normal");
+  if (transcript) {
+    statusPanel.triggerVoiceHighlight(command);
+  }
 });
 
 bus.on(Events.SESSION, (state) => {
+  if (
+    prevSessionStatus !== SessionStatus.IDLE &&
+    state.status === SessionStatus.IDLE &&
+    state.lastCommand === Command.STOP &&
+    lastActiveReps > 0
+  ) {
+    statusPanel.showStopCelebration();
+  }
+  prevSessionStatus = state.status;
+  if (state.status !== SessionStatus.IDLE) {
+    lastActiveReps = state.reps ?? 0;
+  } else {
+    lastActiveReps = 0;
+  }
+
   statusPanel.render(state);
   poseStage.setExerciseHint(state.exercise);
   poseStage.setEvalPredictedReps(state.reps);
@@ -529,7 +653,7 @@ const VOICE_STATUS_LABEL = {
 /**
  * Tampilkan status pipeline suara di halaman utama agar pengguna tahu
  * kapan perintah suara benar-benar siap (tanpa membuka panel teknis).
- * @param {{ state: string, message?: string }} status
+ * @param {{ state: string, message?: string, detail?: any }} status
  */
 let voiceLoadingTimer = null;
 let voiceLoadingStart = 0;
@@ -549,36 +673,36 @@ function setVoiceStatus({ state, message, detail }) {
     };
     tick();
     voiceLoadingTimer = setInterval(tick, 500);
-    voiceStatusEl.className = "status-line status-warn";
+    voiceStatusEl.className = "status-pill status-warn";
     return;
   }
 
   if (state === "error") {
     const code = typeof detail === "string" && detail ? ` (${detail})` : "";
     voiceStatusEl.textContent = `Suara: gagal${code} — cek izin mikrofon / model`;
-    voiceStatusEl.className = "status-line status-err";
+    voiceStatusEl.className = "status-pill status-err";
     return;
   }
 
   if (state === "listening") {
     if (detail?.retrying) {
       voiceStatusEl.textContent = `Suara: sambung ulang (${detail.reason ?? "gangguan"})…`;
-      voiceStatusEl.className = "status-line status-warn";
+      voiceStatusEl.className = "status-pill status-warn";
       return;
     }
     const engLabel = detail?.engine === "webspeech" ? "Web Speech" : "Vosk offline";
     voiceStatusEl.textContent = `Suara: siap (${engLabel}) — ucapkan “start”`;
-    voiceStatusEl.className = "status-line status-ok";
+    voiceStatusEl.className = "status-pill status-ok";
     return;
   }
 
   voiceStatusEl.textContent = VOICE_STATUS_LABEL[state] ?? message ?? "Suara: belum aktif";
   voiceStatusEl.className =
     state === "error"
-      ? "status-line status-err"
+      ? "status-pill status-err"
       : state === "model_ready"
-        ? "status-line status-ok"
-        : "status-line status-warn";
+        ? "status-pill status-ok"
+        : "status-pill status-warn";
 }
 
 /**
@@ -594,7 +718,7 @@ async function ensureAudioStarted() {
   } catch (err) {
     audioPanel.setButtonsRunning(false);
     const msg = err instanceof Error ? err.message : "Gagal memuat audio.";
-    audioPanel.appendLog(`Audio otomatis gagal: ${msg}`);
+    audioPanel.appendLog(`Audio otomatis gagal: ${msg}`, "danger");
   }
 }
 
@@ -608,7 +732,7 @@ async function triggerModelPreload(reason) {
     return stats;
   } catch (err) {
     const msg = err instanceof Error ? err.message : "Gagal memuat model suara.";
-    audioPanel.appendLog(`Preload gagal (${reason}): ${msg}`);
+    audioPanel.appendLog(`Preload gagal (${reason}): ${msg}`, "danger");
     return null;
   }
 }
@@ -618,7 +742,7 @@ async function triggerFlowPreload(reason) {
     await flowModule.preload();
   } catch (err) {
     const msg = err instanceof Error ? err.message : "Gagal memuat OpenCV.js.";
-    audioPanel.appendLog(`Preload OpenCV gagal (${reason}): ${msg}`);
+    audioPanel.appendLog(`Preload OpenCV gagal (${reason}): ${msg}`, "danger");
   }
 }
 

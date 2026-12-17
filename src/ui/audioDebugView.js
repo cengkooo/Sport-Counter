@@ -20,6 +20,8 @@ export function createAudioDebugView(options) {
   const btnPreloadModel = document.getElementById("btn-preload-model");
   const btnDisposeModel = document.getElementById("btn-dispose-model");
   const micBadge = document.getElementById("mic-badge");
+  const titleMicBadge = document.getElementById("title-mic-badge");
+  const shutterRing = document.getElementById("shutter-ring");
   const modelBadge = document.getElementById("model-badge");
   const audioDetail = document.getElementById("audio-status-detail");
 
@@ -45,6 +47,7 @@ export function createAudioDebugView(options) {
 
   let modelAvailable = false;
   let modelReady = false;
+  let micRunning = false;
   let loadingTimerId = null;
   let loadingStartedAt = 0;
   let lastVadKey = "";
@@ -72,8 +75,19 @@ export function createAudioDebugView(options) {
   }
 
   function syncModelButtons() {
-    btnPreloadModel.disabled = !modelAvailable || modelReady || loadingTimerId !== null;
+    const isLoading = loadingTimerId !== null;
+    const preloadDisabled = !modelAvailable || modelReady || isLoading;
+    btnPreloadModel.disabled = preloadDisabled;
+    btnPreloadModel.title = !modelAvailable
+      ? "Arsip model Vosk belum tersedia"
+      : modelReady
+        ? "Model Vosk sudah dimuat di memori"
+        : isLoading
+          ? "Model Vosk sedang dimuat"
+          : "";
+
     btnDisposeModel.disabled = !modelReady;
+    btnDisposeModel.title = modelReady ? "" : "Model Vosk belum dimuat ke memori";
   }
 
   function setModelAvailable(available) {
@@ -101,9 +115,23 @@ export function createAudioDebugView(options) {
   btnExportPose.addEventListener("click", () => options?.onExportPoseLog?.());
 
   function setButtonsRunning(isRunning) {
-    btnStartAudio.disabled = Boolean(isRunning);
-    btnStartVad.disabled = Boolean(isRunning);
-    btnStopAudio.disabled = !isRunning;
+    micRunning = Boolean(isRunning);
+    btnStartAudio.disabled = micRunning;
+    btnStartAudio.title = micRunning ? "Mikrofon dan mesin suara sudah aktif" : "";
+    btnStartVad.disabled = micRunning;
+    btnStartVad.title = micRunning ? "Hentikan mikrofon terlebih dahulu" : "";
+    btnStopAudio.disabled = !micRunning;
+    btnStopAudio.title = micRunning ? "" : "Mikrofon belum aktif";
+
+    if (titleMicBadge) {
+      titleMicBadge.classList.toggle("hidden", !micRunning);
+    }
+    if (shutterRing) {
+      shutterRing.classList.toggle("is-listening", micRunning);
+      if (!micRunning) {
+        shutterRing.classList.remove("is-speaking");
+      }
+    }
   }
 
   function setModelBadge(text, level = "muted") {
@@ -164,6 +192,10 @@ export function createAudioDebugView(options) {
     const scale = Math.min(1, Math.max(0, metrics.rms * 4));
     rmsBar.style.transform = `scaleX(${scale.toFixed(3)})`;
 
+    if (shutterRing && micRunning) {
+      shutterRing.classList.toggle("is-speaking", Boolean(metrics.calibrated && metrics.speaking));
+    }
+
     const vadText = !metrics.calibrated ? "Kalibrasi" : metrics.speaking ? "Bicara" : "Diam";
     const vadCls = !metrics.calibrated
       ? "badge badge-warn"
@@ -182,13 +214,24 @@ export function createAudioDebugView(options) {
     btnRecToggle.textContent = recording ? "Hentikan Rekam" : "Rekam Pose (A7)";
     btnRecToggle.classList.toggle("active", Boolean(recording));
     recCount.textContent = `${count} frame`;
-    btnExportPose.disabled = Boolean(recording) || count === 0;
+    const exportDisabled = Boolean(recording) || count === 0;
+    btnExportPose.disabled = exportDisabled;
+    btnExportPose.title = recording
+      ? "Hentikan perekaman terlebih dahulu"
+      : count === 0
+        ? "Belum ada frame pose terekam"
+        : "";
   }
 
-  function appendLog(text) {
+  function appendLog(text, variant = "normal") {
     const li = document.createElement("li");
     const time = new Date().toLocaleTimeString("id-ID", { hour12: false });
     li.textContent = `[${time}] ${text}`;
+    if (variant === "accent") {
+      li.className = "log-accent";
+    } else if (variant === "danger") {
+      li.className = "log-danger";
+    }
     commandLog.prepend(li);
     while (commandLog.children.length > 25) {
       commandLog.removeChild(commandLog.lastChild);
@@ -197,6 +240,7 @@ export function createAudioDebugView(options) {
 
   setButtonsRunning(false);
   setRecordingState({ recording: false, count: 0 });
+  syncModelButtons();
 
   return {
     setButtonsRunning,

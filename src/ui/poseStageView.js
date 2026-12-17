@@ -34,6 +34,7 @@ function formatTimeSec(sec) {
  * @param {(enabled: boolean) => void} [options.onToggleLightMode]
  */
 export function createPoseStageView(options) {
+  const stageBox = document.getElementById("stage-box");
   const stageContainer = document.getElementById("stage-container");
   const video = document.getElementById("video");
   const flowCanvas = document.getElementById("flow-overlay");
@@ -69,12 +70,37 @@ export function createPoseStageView(options) {
   };
 
   let latestReps = 0;
+  let cameraActive = false;
+  let videoActive = false;
   let lastAngles = null;
   let lastStatusKey = "";
   let lastFlowKey = "";
   let lastFpsText = "";
   let lastVideoTimeText = "";
   let lastVideoPlayText = "";
+
+  function syncMediaActiveState() {
+    if (stageBox) {
+      stageBox.classList.toggle("is-media-active", cameraActive || videoActive);
+    }
+  }
+
+  function syncCanvasAlignment() {
+    if (!canvas || !flowCanvas) return;
+    if (canvas.width > 0 && flowCanvas.width !== canvas.width) {
+      flowCanvas.width = canvas.width;
+    }
+    if (canvas.height > 0 && flowCanvas.height !== canvas.height) {
+      flowCanvas.height = canvas.height;
+    }
+  }
+
+  if (stageBox && typeof globalThis.ResizeObserver === "function") {
+    const resizeObserver = new globalThis.ResizeObserver(() => {
+      syncCanvasAlignment();
+    });
+    resizeObserver.observe(stageBox);
+  }
 
   btnStartCamera.addEventListener("click", () => {
     options?.onStartCamera?.();
@@ -147,23 +173,29 @@ export function createPoseStageView(options) {
   }
 
   function setCameraRunning(isRunning) {
-    btnStartCamera.disabled = Boolean(isRunning);
-    btnStopCamera.disabled = !isRunning;
+    cameraActive = Boolean(isRunning);
+    btnStartCamera.disabled = cameraActive;
+    btnStartCamera.title = cameraActive ? "Kamera sudah aktif" : "";
+    btnStopCamera.disabled = !cameraActive;
+    btnStopCamera.title = cameraActive ? "" : "Kamera belum menyala";
+    syncMediaActiveState();
   }
 
   function setVideoMode(active, filename = "") {
+    videoActive = Boolean(active);
     if (stageContainer) {
-      stageContainer.classList.toggle("unmirrored", Boolean(active));
+      stageContainer.classList.toggle("unmirrored", videoActive);
     }
     if (videoBarEl) {
-      videoBarEl.classList.toggle("hidden", !active);
+      videoBarEl.classList.toggle("hidden", !videoActive);
     }
     if (videoFilenameEl) {
-      videoFilenameEl.textContent = active ? filename : "-";
+      videoFilenameEl.textContent = videoActive ? filename : "-";
     }
-    if (!active && videoTimeEl) {
+    if (!videoActive && videoTimeEl) {
       videoTimeEl.textContent = "00:00 / 00:00";
     }
+    syncMediaActiveState();
     refreshEvalText();
   }
 
@@ -195,7 +227,11 @@ export function createPoseStageView(options) {
     lastStatusKey = key;
     statusEl.textContent = text;
     statusEl.className =
-      level === "ok" ? "status-ok" : level === "err" ? "status-err" : "status-warn";
+      level === "ok"
+        ? "status-pill status-ok"
+        : level === "err"
+          ? "status-pill status-err"
+          : "status-pill status-warn";
   }
 
   function setFlowStatus(text, level = "muted", direction = FlowDirection.NONE, tooltip = "") {
