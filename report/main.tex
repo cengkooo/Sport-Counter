@@ -47,12 +47,12 @@
 %%%%%%%%%%%%%%%%%%%%%%%%% PACKAGE ends HERE %%%%%%%%%%%%%%%%%%%%%%%%
 
 %%%%%%%%%%%%%%%%%%%%%%%%% Data Diri %%%%%%%%%%%%%%%%%%%%%%%%
-\newcommand{\student}{\textbf{Revolusi (NIM: \textit{123140205})} \& \textbf{Revolusi Al-Ghifari (NIM: \textit{123140199})}}
+\newcommand{\student}{\textbf{Andryano (\textit{123140205})} \& \textbf{Revolusi (\textit{123140199})}}
 \newcommand{\course}{\textbf{Sistem Teknologi Multimedia (IF25-40305)}}
 \newcommand{\assignment}{\textbf{Tugas Besar}}
 
 \pagestyle{fancy}
-\lhead{Andryano Shevchenko Limbong (NIM: 123140205) \& Revolusi Al-Ghifari (NIM: 123140199)}
+\lhead{Andryano Shevchenko Limbong (123140205) \& Revolusi Al-Ghifari (123140199)}
 \rhead{\thepage}
 \cfoot{\textbf{Laporan Tugas Besar -- Exercise Repetition Counter}}
 \renewcommand{\headrulewidth}{0.4pt}
@@ -196,8 +196,8 @@ Total direktori \texttt{dist/} & $\pm$79 MB \\ \hline
 \end{tabular}
 \end{table}
 
-\subsection{GitHub Pages}
-Repositori sudah memuat alur kerja \texttt{.github/workflows/deploy.yml} yang berjalan pada setiap dorongan ke \texttt{main}: pasang dependensi (\texttt{npm ci}), jalankan uji (\texttt{npm test}), bangun (\texttt{npm run build}), unggah artefak, lalu menerbitkan lewat \texttt{actions/deploy-pages}. Karena basis URL bersifat relatif, hasil build dapat dilayani dari \texttt{https://<pengguna>.github.io/Sport-Counter/} tanpa perubahan konfigurasi. Pages juga memberi HTTPS, yang wajib untuk akses kamera dan mikrofon di luar \texttt{localhost}.
+\subsection{GitHub}
+Repositori sudah memuat alur kerja \texttt{.github/workflows/deploy.yml} yang berjalan pada setiap dorongan ke \texttt{main}: pasang dependensi (\texttt{npm ci}), jalankan uji (\texttt{npm test}), bangun (\texttt{npm run build}), unggah artefak, lalu menerbitkan lewat \texttt{actions/deploy-pages}. Hasil build dapat dilayani dari \texttt{https://sport-counter.vercel.app/} tanpa perubahan konfigurasi. Pages juga memberi HTTPS, yang wajib untuk akses kamera dan mikrofon di luar \texttt{localhost}.
 
 \subsection{Penanganan Aset Besar}
 Model Vosk (41 MB) sengaja tidak disertakan di repositori (\texttt{.gitignore}). Konsekuensinya versi daring hanya mengandalkan Web Speech, sedangkan jalur offline memerlukan berkas model yang diletakkan manual di \texttt{public/models/} sebelum membangun. Alternatif yang direkomendasikan adalah mengunggah model sebagai aset \textit{release} agar riwayat repositori tetap ringan, atau memasukkannya secara paksa bila jalur offline wajib tersedia pada versi daring dengan konsekuensi riwayat membengkak 41 MB secara permanen. Berkas model juga divalidasi dengan SHA-256 untuk memastikan unduhan tidak rusak.
@@ -232,8 +232,8 @@ Perintah suara$\rightarrow$HUD berubah & \textit{timestamp} UI & -- (diisi) \\ \
 \end{tabular}
 \end{table}
 
-\subsection{Ketahanan: Cahaya, Jarak, dan Lebih dari Satu Orang}
-Ketahanan diuji dengan tiga skenario yang masing-masing mengubah satu variabel agar penyebab kegagalan dapat diatribusikan. \textbf{(1) Cahaya:} ruangan terang, redup, dan arah cahaya dari belakang subjek. \textbf{(2) Jarak:} subjek pada 1,5 m, 2,5 m, dan 3,5 m dari kamera. \textbf{(3) Multi-orang:} satu orang berolahraga sementara satu orang lain melintas di belakang; dilanjutkan dua orang berolahraga bersamaan.
+\subsection{Ketahanan: Cahaya}
+Ketahanan diuji dengan tiga skenario yang masing-masing mengubah satu variabel agar penyebab kegagalan dapat diatribusikan. \textbf{(1) Cahaya:} ruangan terang, redup, dan arah cahaya dari belakang subjek.
 
 Prediksi perilaku dapat diturunkan dari rancangan: ambang visibilitas 0,5 membuat landmark menghilang saat pencahayaan rendah, sehingga pose dinyatakan tidak valid dan hitungan berhenti (bukan salah hitung); \texttt{numPoses = 1} berarti hanya satu pose dengan keyakinan tertinggi yang dipertahankan, sehingga orang kedua di latar dapat mengambil alih \textit{tracking} bila ia lebih dekat ke kamera. Pengujian lapangan diperlukan untuk mengonfirmasi besar dampaknya; Tabel~\ref{tab:tahan} disiapkan untuk itu.
 
@@ -242,17 +242,13 @@ Prediksi perilaku dapat diturunkan dari rancangan: ambang visibilitas 0,5 membua
 \label{tab:tahan}
 \centering
 \small
-\begin{tabular}{@{}llccc@{}}
+\hyphenpenalty=10000 \exhyphenpenalty=10000
+\begin{tabular}{@{}p{1.5cm}p{3.0cm}p{2.3cm}p{1.6cm}p{6.4cm}@{}}
 \hline
 \textbf{Aspek} & \textbf{Kondisi} & \textbf{Repetisi terdeteksi} & \textbf{Salah hitung} & \textbf{Catatan} \\ \hline
-\multirow{3}{*}{Cahaya} & terang & 10/10 & 0 & Pengujian pada cahaya terang (lampu menyala) tidak ada perhitungan yang salah\\
-                       & redup & 9/10 & 1 & pengujian pada cahaya redup terdapat 1 kali gerakan terbaca salah padahal gerakan sudah benar\\
-                       & cahaya dari belakang & 6/10 & 4 & pada pengujian cahaya backlight gerakan squat sempat tidak terhitung 4 kali, padahal gerakan sudah benar\\ \hline
-\multirow{3}{*}{Jarak}  & 1,5 m & /10 & & \\
-                       & 2,5 m & /10 & & \\
-                       & 3,5 m & /10 & & \\ \hline
-\multirow{2}{*}{Multi-orang} & satu subjek + pelintas & /10 & & \\
-                            & dua subjek bersamaan & /10 & & \\ \hline
+\multirow{3}{*}{Cahaya} & terang & 10/10 & 0 & Pengujian pada cahaya terang (lampu menyala) tidak ada perhitungan yang salah \\ \hline
+                       & redup & 9/10 & 1 & Pengujian pada cahaya redup terdapat 1 kali gerakan terbaca salah padahal gerakan sudah benar \\ \hline
+                       & cahaya dari belakang & 6/10 & 4 & Pada pengujian cahaya backlight gerakan squat sempat tidak terhitung 4 kali, padahal gerakan sudah benar \\ \hline
 \end{tabular}
 \end{table}
 
@@ -272,8 +268,8 @@ Pekerjaan dibagi mengikuti batas modul pada arsitektur, dengan \textit{event bus
 \begin{tabular}{@{}p{2.1cm}p{7.3cm}p{6.3cm}@{}}
 \hline
 \textbf{Peran} & \textbf{Tanggung jawab} & \textbf{Keluaran utama} \\ \hline
-Orang A & Visi dan antarmuka: deteksi pose, geometri sudut, penghalusan, optical flow + worker, panggung kamera, HUD, panel petunjuk & \texttt{modules/pose}, \texttt{modules/flow}, \texttt{ui} \\ \hline
-Orang B & Audio dan logika: penangkapan mikrofon, DSP, VAD, mesin ASR, pencocok perintah, penghitung per olahraga, manajer sesi, validasi silang & \texttt{modules/audio}, \texttt{logic} \\ \hline
+Revolusi & Visi dan antarmuka: deteksi pose, geometri sudut, penghalusan, optical flow + worker, panggung kamera, HUD, panel petunjuk & \texttt{modules/pose}, \texttt{modules/flow}, \texttt{ui} \\ \hline
+Andryano & Audio dan logika: penangkapan mikrofon, DSP, VAD, mesin ASR, pencocok perintah, penghitung per olahraga, manajer sesi, validasi silang & \texttt{modules/audio}, \texttt{logic} \\ \hline
 Bersama & Kontrak data (\texttt{types.js}), ambang terpusat (\texttt{config.js}), integrasi, uji Vitest, alur deploy & \texttt{core}, \texttt{tests}, \texttt{.github} \\ \hline
 \end{tabular}
 \end{table}

@@ -1,29 +1,250 @@
+🔗 **Aplikasi (live):** **https://sport-counter.vercel.app/**
+
 # Exercise Repetition Counter
 
-Penghitung repetisi olahraga (squat, push-up, jumping jack) berbasis webcam + mikrofon.
-Semua diproses di browser. Tugas Besar Sistem Multimedia Interaktif.
+Penghitung repetisi olahraga — **squat**, **push-up**, dan **jumping jack** — yang berjalan di dalam peramban. Cukup nyalakan kamera & mikrofon, lalu berolahraga di depan layar: sistem menghitung repetisi otomatis, menampilkan hitungan sebagai HUD melayang, dan menerima perintah suara tanpa perlu menyentuh layar.
 
-## Menjalankan
+Tiga modalitas digabung dan divalidasi silang: **pose** (MediaPipe Pose Landmarker), **gerak** (optical flow Farneback), dan **suara** (Web Speech API dengan cadangan Vosk offline). Semua pengolahan citra terjadi di perangkat pengguna — tidak ada frame yang dikirim ke server.
+
+**Tugas Besar Sistem Teknologi Multimedia (IF25-40305) — Institut Teknologi Sumatera.**
+
+<!-- TODO(GIF): rekam demo 5-10 detik (nyalakan kamera → ucapkan "start" → lakukan 3 squat → "switch push up"),
+     simpan sebagai docs/demo.gif (lebar ~800 px, ukuran < 5 MB), lalu ganti baris gambar di bawah ini. -->
+![Tampilan aplikasi](docs/tampilan-aplikasi.png)
+
+> *Gambar di atas adalah tangkapan layar antarmuka. Ganti dengan `docs/demo.gif` setelah rekaman demo tersedia.*
+
+---
+
+## Tim & Pembagian Tugas
+
+| Nama | NIM | GitHub | Peran | Tanggung jawab utama |
+|---|---|---|---|---|
+| Andryano Shevchenko Limbong | 123140205 | [@cengkooo](https://github.com/cengkooo) |  Penangkapan mikrofon, DSP (RMS/ZCR), VAD, mesin ASR (Web Speech + Vosk), pencocok perintah, penghitung per olahraga, `SessionManager`, validasi silang, umpan balik audio |
+| Revolusi Al-Ghifari | 123140199 | [@lucyber99](https://github.com/lucyber99) | Deteksi pose, geometri sudut, penghalusan (EMA), optical flow + Web Worker, panggung kamera, HUD, panel petunjuk, tata letak |
+| — | — | — | **Bersama** | Kontrak data (`types.js`), ambang terpusat (`config.js`), integrasi, uji Vitest, deploy, dokumentasi |
+
+Aturan kerja: setiap orang memakai cabang sendiri (`feat/vision-*` untuk A, `feat/audio-logic-*` untuk B) dan menggabungkan lewat *pull request*. `src/core/types.js` hanya diubah setelah disepakati bersama; seluruh angka ambang dikunci di `src/core/config.js` supaya penyetelan tidak memicu konflik.
+
+---
+
+## Cara Pakai
+
+1. Buka **https://sport-counter.vercel.app/** memakai **Chrome atau Edge** (Firefox belum mendukung Web Speech API).
+2. Klik **Nyalakan Kamera**, lalu **izinkan kamera dan mikrofon** saat peramban meminta.
+3. Tunggu baris status menunjukkan **`Suara: siap (Web Speech)`**.
+4. Klik **Mulai**, lalu berolahraga. Hitungan muncul melayang di kiri atas layar.
+5. Ganti olahraga lewat suara (mis. *"switch push up"*), akhiri dengan *"stop"*.
+
+### Perintah suara
+
+Ucapkan dalam **Bahasa Inggris**, jelas, dan beri jeda ±1 detik antar perintah.
+
+| Perintah | Fungsi |
+|---|---|
+| `start` | mulai menghitung |
+| `pause` / `resume` | jeda / lanjutkan |
+| `stop` | akhiri sesi |
+| `reset` | nol-kan hitungan |
+| `how many` | sebutkan jumlah repetisi |
+| `switch squat` | ganti ke Squat |
+| `switch push up` | ganti ke Push-up |
+| `switch jumping jack` | ganti ke Jumping Jack |
+
+> Setelah sistem membalas dengan suara, perintah berikutnya baru diproses sekitar **0,8 detik** kemudian — jeda ini disengaja untuk membuang gema suara sistem agar tidak terbaca sebagai perintah baru.
+
+### Petunjuk posisi kamera
+
+- **Squat** & **Jumping Jack** — dari **depan**, seluruh badan terlihat.
+- **Push-up** — dari **samping**; kepala dan kedua bahu harus terlihat, tahan posisi atas ±1 detik untuk kalibrasi.
+
+---
+
+## Menjalankan Secara Lokal
+
+Butuh **Node.js 22+** (versi Vite yang dipakai menolak Node lama). Cek dengan `node -v`.
+
 ```bash
 npm install
-npm run dev      # buka alamat yang tampil (localhost boleh memakai kamera/mic)
-npm test         # unit test
-npm run build    # hasil di dist/
-```
-Butuh Node.js 22+ (Vite versi baru menolak Node lama). Cek dengan `node -v`.
-
-## Struktur
-```
-src/core/      kontrak data (types.js), konfigurasi (config.js), eventBus.js
-src/modules/   pose/ (A), flow/ (A), audio/ (B)
-src/logic/     state machine & session (B)
-src/ui/        tampilan (A)
-tests/         unit test (Vitest)
-data/          ground_truth.csv (video uji TIDAK di-commit, simpan di Drive)
+npm run dev        # buka alamat yang tampil (localhost boleh memakai kamera/mikrofon)
+npm test           # 15 berkas / 73 unit test (Vitest)
+npm run build      # hasil produksi ke dist/
+npm run preview    # sajikan hasil build
 ```
 
-## Aturan kerja bareng
-- Branch per orang: `feat/vision-*` (A), `feat/audio-logic-*` (B). Merge ke `main` lewat Pull Request.
-- `src/core/types.js` hanya diubah setelah disepakati berdua.
-- Angka threshold hanya di `src/core/config.js`.
-- Squat, Push-up, dan Jumping Jack direkam dari DEPAN (push-up mengkalibrasi posisi atas kepala & kedua bahu).
+**Jalur suara offline (opsional).** Model Vosk (±41 MB) sengaja tidak di-commit karena ukurannya. Agar jalur cadangan offline berjalan, letakkan berkas model di:
+
+```
+public/models/vosk-model-small-en-us-0.15.tar.gz
+```
+
+Unduh dari `https://alphacephei.com/vosk/models/vosk-model-small-en-us-0.15.tar.gz` (SHA-256: `35c339de572da3fb8a52d6b8267c282df683f370d36a9f7a661cd447e15594dc`). Tanpa berkas ini aplikasi tetap jalan memakai Web Speech; badge di panel teknis akan menampilkan *"Model Vosk belum ada"*.
+
+### Struktur folder
+
+```
+src/core/       kontrak data (types.js), konfigurasi (config.js), eventBus.js
+src/modules/    pose/ (A), flow/ (A), audio/ (B)
+src/logic/      state machine, SessionManager, penghitung, validator (B)
+src/ui/         tampilan (A)
+tests/          15 berkas uji Vitest
+data/           ground_truth.csv (video uji TIDAK di-commit)
+docs/           dokumentasi & gambar
+report/         laporan LaTeX (main.tex, Figure/, Referensi.bib)
+```
+
+---
+
+## Efek → Pemicunya
+
+Setiap efek di antarmuka hanya muncul kalau ada pemicu tertentu, sehingga tidak ada animasi yang berjalan tanpa alasan.
+
+| # | Efek | Pemicu | Sumber |
+|---|---|---|---|
+| 1 | Kerangka pose di atas video | Setiap frame saat `PoseResult.valid === true` | `poseLandmarker` → `poseStageView` |
+| 2 | Panah visualisasi optical flow | Toggle **Visualisasi Flow** aktif **dan** `FlowResult.valid === true` | `flowAnalyzer.drawFlowOverlay` |
+| 3 | Bunyi *beep* 880 Hz / 110 ms | Event `REP` — satu repetisi dinyatakan sah | `audioFeedback.playBeep` |
+| 4 | Balasan suara (TTS) | Perintah suara diterima, atau tombol perintah ditekan | `audioFeedback.speak` |
+| 5 | HUD berkedip hijau | Event `REP` (bersamaan dengan beep) | `statusPanelView.flashRep` |
+| 6 | Bilah kalibrasi push-up | Status sesi `ACTIVE` **dan** `calibrating === true` (20 frame kalibrasi) | `sessionManager` → `statusPanelView` |
+| 7 | Teks pemberitahuan (*notice*) | Gerakan belum penuh, sesi dijeda, hitungan di-reset, atau olahraga diganti | `sessionManager.handleCommand` |
+| 8 | Badge status Flow | Perubahan status `FlowModule`: memuat / siap / nonaktif / galat | `flowModule.onStatus` |
+| 9 | Baris `Suara: …` | Perubahan status `AudioModule`: memuat model / siap / sambung ulang / galat | `audioModule.onStatus` |
+| 10 | Baris status kamera | Status `PoseModule`: berjalan, `"Pose terdeteksi"`, `"Badan tidak terdeteksi"` | `poseModule.onStatus` |
+| 11 | Angka FPS | Pembaruan berkala dari loop pose | `poseModule.onFps` |
+| 12 | Nilai sudut sendi | Hanya saat lipatan **Sudut sendi (debug)** dibuka | `poseStageView.setAngles` |
+| 13 | Log event | Setiap event `COMMAND` dan `REP` | `bus.on(Events.COMMAND / Events.REP)` |
+| 14 | Bilah RMS (panel teknis) | Setiap frame audio 30 ms diproses (khusus mesin Vosk) | `audioModule.onFrameMetrics` |
+
+---
+
+## Rancangan Pipeline
+
+```mermaid
+flowchart LR
+    subgraph AKUISISI["1. Akuisisi"]
+        CAM["Kamera /<br/>video uji"]
+        MIC["Mikrofon"]
+    end
+
+    subgraph PERSEPSI["2. Persepsi"]
+        POSE["PoseModule<br/><i>MediaPipe Pose Landmarker</i>"]
+        FLOW["FlowModule<br/><i>Farneback · Web Worker</i>"]
+        AUDIO["AudioModule<br/><i>Web Speech | Vosk + VAD</i>"]
+    end
+
+    subgraph LOGIKA["3. Logika"]
+        MATCH["CommandMatcher<br/><i>exact → frasa → fuzzy</i>"]
+        BUS{{"EventBus<br/>POSE · FLOW · COMMAND"}}
+        SM["SessionManager<br/>RepCounter · Validator · AudioFeedback"]
+    end
+
+    subgraph PRESENTASI["4. Presentasi"]
+        UI["UI · HUD repetisi · Panel petunjuk"]
+    end
+
+    CAM --> POSE
+    CAM --> FLOW
+    MIC --> AUDIO --> MATCH --> BUS
+    POSE -->|"POSE"| BUS
+    FLOW -->|"FLOW"| BUS
+    POSE -.->|"validasi arah fase"| FLOW
+    BUS --> SM
+    SM -->|"SESSION · REP"| UI
+    SM -.->|"balasan suara"| MIC
+```
+
+**Aturan yang dipegang:** setiap modul hanya boleh berkomunikasi lewat `EventBus`; `src/core/types.js` adalah satu-satunya kontrak data; dan semua ambang tinggal di `src/core/config.js`.
+
+> ✍️ **alasan menggunakan pipeline ini:** 
+Karena Memiliki 2 input yang berbeda, yaitu input gambar/video melalui kamera dan suara melalui mic, kita menggunakan pendekatan EventBuzz agar ngerjain tugasnya bisa paralel, kemudian pemilihan optical flow sebagai penambah validator gerakan juga sebagai penguat keyakinan dari deteksi gerakan melalui ambang sudut pose dari landmark. Dan untuk audio, karena untuk tujuan ringan maka gerbang pertama menggunakan web speech api, namun jika tidak ada wifi, disarankan untuk menginstall model vosk small untuk voice command sederhana
+
+---
+
+## FPS & Latensi
+
+Diukur pada Chrome desktop, jendela 1440×900, memakai penghitung FPS internal modul pose dan pewaktu internal modul flow.
+
+| Komponen | Metode ukur | Hasil |
+|---|---|---|
+| FPS modul pose (delegate GPU) | FPS meter internal | **± 36 FPS** (target 30 FPS) |
+| Anggaran waktu per frame | 1000 / FPS | ± 28 ms |
+| Optical flow per frame @ 160×120 | Pewaktu internal | **8,4 ms** |
+| Optical flow per frame @ 320×240 (sebelum optimasi) | Pewaktu internal | 35,1 ms |
+| Ukuran entry JS produksi | Vite build | 208,01 kB (gzip 65,56 kB) |
+| Chunk Vosk (dimuat *lazy*) | Vite build | 5.785,88 kB (gzip 2.384,38 kB) |
+| VAD *hangover* (finalisasi ujaran) | Konfigurasi | 240 ms |
+| Jeda anti-duplikat perintah | Konfigurasi | 800 ms |
+| Jeda buang-gema setelah TTS | Konfigurasi | 800 ms |
+| Finalisasi Web Speech → perintah | *timestamp* transkrip | _belum diukur_ |
+| Pemuatan model Vosk (pertama kali) | Badge status | _belum diukur_ |
+| Perintah suara → HUD berubah | *timestamp* UI | _belum diukur_ |
+
+Sel optik: penurunan resolusi flow dari 320×240 ke 160×120 memotong biaya per frame dari 35,1 ms menjadi 8,4 ms — inilah optimasi performa terbesar pada loop visual.
+
+---
+
+## Logbook Mingguan
+
+Sumber: [spreadsheet perencanaan tim](https://docs.google.com/spreadsheets/d/1nvUWd1pxgQwKnu7PBKDuID1TuRsF4loe4Xgxh8llCxg/edit) — 45 baris pekerjaan (42 job inti + 3 job opsional), total estimasi **36 hari-orang** untuk job inti.
+
+| Minggu | Fokus | Job | PIC | Estimasi (hari-orang) |
+|---|---|---|---|---|
+| **M1** | Setup & pondasi | `0.1`–`0.5` setup, `A1`–`A3` kamera/pose/sudut, `B1` mic stream | Bareng, A, B | 6,0 |
+| **M2** | Pose lanjutan & audio dasar | `A4`–`A8` sudut–smoothing–fitur–flow, `B2`–`B6` RMS/ZCR, VAD, spike Vosk, matcher | A, B | 9,5 |
+| **M3** | Optical flow & penghitung | `A9`–`A12` Farneback–arah–visualisasi, `B7`–`B11` RepCounter & aturan tiap olahraga, `U1`–`U2` UI | A, B | 10,5 |
+| **M4** | Integrasi | `B12` SessionManager, `I1` loop terpadu, `I2` wiring event bus, `I3` validasi gabungan, `I4` mode video, `I5` error handling, `T1`–`T2` uji FPS & audio | Bareng, A, B | 6,0 |
+| **M5** | Uji & deploy | `T3` uji counting P vs G, `T4` uji lintas peramban, `T5` deploy + README, `T6` dokumentasi | Bareng | 4,0 |
+| *opsional* | Pyodide (belum dikerjakan) | `P1`–`P3` spike Python di peramban | Bareng, B | 4,5 |
+
+> ⚠️ **Perlu dirapikan:** pada spreadsheet, kolom **Status** untuk seluruh 42 job inti masih bernilai *"Belum mulai"* dan ringkasan masih menampilkan **0% selesai**, padahal aplikasi sudah berjalan dan ter-deploy. Perbarui kolom Status agar Ringkasan dan logbook ini mencerminkan kondisi sebenarnya.
+
+---
+
+## Keterbatasan
+
+1. **Versi daring hanya memakai Web Speech API.** Model Vosk (±41 MB) tidak disertakan di repositori, sehingga `https://sport-counter.vercel.app/models/vosk-model-small-en-us-0.15.tar.gz` mengembalikan **404**. Jalur suara offline hanya aktif bila model diletakkan manual di `public/models/` sebelum build. Konsekuensinya versi daring **membutuhkan internet**.
+2. **Web Speech API bukan pemrosesan lokal.** Chrome dan Edge mengirim audio ke layanan vendor untuk dikenali. Klaim "semua diproses di peramban" hanya berlaku untuk pengolahan citra dan untuk jalur Vosk.
+3. **Hanya satu orang yang dilacak.** `numPoses = 1`, jadi bila ada orang kedua yang lebih dekat ke kamera ia dapat mengambil alih *tracking* dan hitungan berpindah subjek.
+4. **Ambang visibilitas 0,5** membuat landmark menghilang saat pencahayaan sangat rendah; pada kondisi itu hitungan berhenti (bukan salah hitung).
+5. **Uji ketahanan belum lengkap.** Pengujian pencahayaan sudah dilakukan (terang 10/10, redup 9/10, *backlight* 6/10), sedangkan variasi **jarak** dan **kehadiran lebih dari satu orang** belum diukur.
+6. **Dukungan peramban belum merata.** Uji lintas peramban (Safari/macOS) belum tuntas; Firefox belum mendukung Web Speech API.
+7. **Perintah suara berbahasa Inggris.** Model Vosk yang dipakai (`small-en-us`) hanya mengenali kosakata Inggris.
+8. **Browser otomasi tidak bisa dipakai untuk menguji mikrofon** — verifikasi jalur suara harus dilakukan manual di peramban asli.
+
+---
+
+## Bagian yang Dibantu AI
+
+Dikerjakan manusia: pemilihan dan implementasi awal seluruh modul (pose, optical flow, audio DSP/VAD, penghitung per olahraga, SessionManager), perekaman video uji, pengukuran FPS/latensi, serta seluruh keputusan rancangan dan pembagian kerja.
+
+Dibantu AI (asisten pengkodean), dan tetap ditinjau serta diuji oleh tim:
+
+| Area | Bentuk bantuan |
+|---|---|
+| Integrasi mesin suara kedua | Menambahkan `webSpeechEngine.js` dan memilih mesin secara otomatis (`engine: "auto"` → Web Speech lalu Vosk) di `audioModule` |
+| Perbaikan *feedback loop* TTS | Menemukan bahwa balasan suara sistem terbaca ulang sebagai perintah, lalu membisukan transkrip + mengganti kalimat balikan menjadi kata netral |
+| Ketahanan sesi Web Speech | Toleransi galat sesaat (3× berturut-turut) dan jeda coba-ulang bertahap, menggantikan perilaku lama yang langsung memuat Vosk |
+| Tenggat pemuatan Vosk | Menambahkan *timeout* 180 detik agar tidak menggantung tanpa akhir, plus penghitung detik di antarmuka |
+| Penataan antarmuka | Merestrukturisasi `index.html`/`styles.css` menjadi layar penuh, HUD melayang, dan panel petunjuk 20% |
+| Unit test regresi | Menambahkan `tests/voiceFeedbackLoop.test.js` dan `tests/audioEngineFallback.test.js` |
+| Dokumentasi | Menyusun tabel efek–pemicu, tabel FPS/latensi, dan bagian keterbatasan di README ini |
+| Laporan LaTeX | Merapikan galat `\hline` di dalam sel tabel serta memperbaiki lebar kolom tabel ketahanan |
+
+---
+
+## Sumber Aset
+
+| Aset | Pemilik / asal | Lisensi | Ukuran | Cara memperoleh |
+|---|---|---|---|---|
+| `public/models/pose_landmarker_lite.task` | Google — MediaPipe Pose Landmarker | Apache 2.0 | 5,78 MB | ikut di repositori |
+| `public/opencv/opencv.js` | OpenCV.js 4.10.0 | Apache 2.0 | 10,38 MB | ikut di repositori |
+| `public/mediapipe/wasm/*` | Google — MediaPipe WASM | Apache 2.0 | — | ikut di repositori |
+| `public/models/vosk-model-small-en-us-0.15.tar.gz` | Alpha Cephei — Vosk | Apache 2.0 | 41,12 MB | **diunduh manual**, tidak di-commit |
+| `vosk-browser` 0.0.8 | Ciaran O'Reilly | Apache 2.0 | npm | `npm install` |
+| Web Speech API | Bawaan peramban Chrome/Edge | — | — | tidak ada aset |
+| Vite 8 | Evan You & kontributor | MIT | npm | `npm install` |
+| Vitest 5 | Vitest team | MIT | npm | `npm install` |
+| `report/Figure/ifitera-header.png` | Template LaTeX IF ITERA (Martin Manullang) | Lisensi template kampus | — | ikut di repositori |
+
+Tidak ada aset berlisensi berbayar, tidak ada musik, dan tidak ada gambar pihak ketiga di luar yang tercantum di atas. Font memakai `system-ui` peramban dan Bera Mono (paket LaTeX `beramono`) untuk laporan.
