@@ -28,6 +28,31 @@ export function createAudioFeedback(options = {}) {
   const defaultLang = options.lang ?? "en-US";
 
   let audioCtx = null;
+  let speaking = false;
+  let watchdogId = null;
+  const speakingListeners = new Set();
+
+  function emitSpeaking(next) {
+    if (speaking === next) return;
+    speaking = next;
+    for (const fn of speakingListeners) fn(speaking);
+  }
+
+  function isSpeaking() {
+    return speaking;
+  }
+
+  /**
+   * Dengarkan perubahan status bicara. Dipakai supaya mikrofon bisa dibisukan
+   * selama sistem bersuara, sehingga ucapan sistem tidak tertangkap kembali
+   * oleh pengenal suara dan memicu perintah berulang tanpa henti.
+   * @param {(speaking: boolean) => void} listener
+   * @returns {() => void} fungsi pelepas
+   */
+  function onSpeakingChange(listener) {
+    speakingListeners.add(listener);
+    return () => speakingListeners.delete(listener);
+  }
 
   function ensureAudioCtx() {
     if (!audioCtx) {
@@ -96,16 +121,39 @@ export function createAudioFeedback(options = {}) {
     utterance.lang = speakOptions.lang ?? defaultLang;
     utterance.rate = speakOptions.rate ?? 1.05;
 
+    const finish = () => {
+      if (watchdogId !== null) {
+        clearTimeout(watchdogId);
+        watchdogId = null;
+      }
+      emitSpeaking(false);
+    };
+
+    utterance.onstart = () => emitSpeaking(true);
+    utterance.onend = finish;
+    utterance.onerror = finish;
+
+    if (watchdogId !== null) clearTimeout(watchdogId);
+    // Sebagian peramban tidak pernah memanggil onend; pengaman agar mikrofon
+    // tidak tetap bisu selamanya.
+    watchdogId = setTimeout(finish, 700 + text.length * 110);
+
+    emitSpeaking(true);
     speechSynth.speak(utterance);
     return true;
   }
 
   async function dispose() {
+    if (watchdogId !== null) {
+      clearTimeout(watchdogId);
+      watchdogId = null;
+    }
+    emitSpeaking(false);
     if (audioCtx && audioCtx.state !== "closed" && typeof audioCtx.close === "function") {
       await audioCtx.close().catch(() => {});
     }
     audioCtx = null;
   }
 
-  return { playBeep, speak, dispose };
+  return { playBeep, speak, dispose, isSpeaking, onSpeakingChange };
 }

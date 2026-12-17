@@ -1,3 +1,5 @@
+import { CONFIG } from "../../core/config.js";
+
 /**
  * Pembungkus Web Speech API (SpeechRecognition) sebagai mesin ASR alternatif.
  *
@@ -33,6 +35,12 @@ export function createWebSpeechEngine(options = {}) {
   let running = false;
   let disposed = false;
   let restartTimer = null;
+  // Chrome/Edge menutup sesi pengenalan secara berkala (jeda hening, batas layanan).
+  // Menyalakan ulang terlalu cepat justru memicu galat layanan, jadi jeda diciutkan
+  // bertahap dan direset setiap sesi benar-benar berhasil dimulai.
+  const BASE_RESTART_MS = Number(CONFIG.audio.webSpeechRestartDelayMs) || 700;
+  const MAX_RESTART_MS = 5000;
+  let restartDelayMs = BASE_RESTART_MS;
 
   function emitResult(text) {
     for (const fn of resultListeners) fn(text);
@@ -69,10 +77,15 @@ export function createWebSpeechEngine(options = {}) {
       const code = event?.error ?? "unknown";
       // 'no-speech' & 'aborted' adalah kejadian normal, bukan kegagalan.
       if (code === "no-speech" || code === "aborted") return;
-      if (FATAL_ERRORS.has(code)) {
-        running = false;
-      }
+      // Sesi pengenalan sudah mati: tandai berhenti supaya pemanggil boleh
+      // menyalakannya ulang (start() akan mengabaikan bila running masih true).
+      running = false;
       emitError(code);
+    };
+
+    rec.onstart = () => {
+      // Sesi benar-benar berjalan: reset jeda mencoba ulang.
+      restartDelayMs = BASE_RESTART_MS;
     };
 
     rec.onend = () => {
@@ -80,6 +93,8 @@ export function createWebSpeechEngine(options = {}) {
       // sesi masih aktif supaya pengguna tidak perlu menekan tombol ulang.
       if (!running || disposed) return;
       if (restartTimer !== null) clearTimeout(restartTimer);
+      const delay = restartDelayMs;
+      restartDelayMs = Math.min(restartDelayMs * 2, MAX_RESTART_MS);
       restartTimer = setTimeout(() => {
         restartTimer = null;
         try {
@@ -87,7 +102,7 @@ export function createWebSpeechEngine(options = {}) {
         } catch {
           // start() ganda diabaikan; onend berikutnya akan mencoba lagi.
         }
-      }, 300);
+      }, delay);
     };
 
     return rec;
@@ -101,6 +116,9 @@ export function createWebSpeechEngine(options = {}) {
     try {
       recognizer.start();
     } catch (err) {
+      // InvalidStateError berarti pengenal sebenarnya sudah berjalan (mis. onend
+      // sudah menyalakannya ulang). Perlakukan sebagai sukses, jangan matikan mesin.
+      if (err && err.name === "InvalidStateError") return;
       running = false;
       throw err;
     }

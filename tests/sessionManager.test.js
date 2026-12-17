@@ -50,7 +50,7 @@ describe("SessionManager & AudioFeedback (B12)", () => {
     // Start -> ACTIVE
     manager.handleCommand({ command: Command.START, transcript: "start", ts: 700 });
     expect(manager.getState().status).toBe(SessionStatus.ACTIVE);
-    expect(feedback.speak).toHaveBeenCalledWith("Started");
+    expect(feedback.speak).toHaveBeenCalledWith("Counting");
 
     // Gerakan setengah jalan -> notice incomplete, reps tetap 0
     manager.handlePose(makeSquatPose(170, 750));
@@ -72,7 +72,7 @@ describe("SessionManager & AudioFeedback (B12)", () => {
     manager.handleCommand(Command.PAUSE);
     expect(manager.getState().status).toBe(SessionStatus.PAUSED);
     expect(manager.getState().reps).toBe(1);
-    expect(feedback.speak).toHaveBeenLastCalledWith("Paused");
+    expect(feedback.speak).toHaveBeenLastCalledWith("Waiting");
     manager.handlePose(makeSquatPose(90, 1800));
     manager.handlePose(makeSquatPose(170, 2250));
     expect(manager.getState().reps).toBe(1);
@@ -81,7 +81,7 @@ describe("SessionManager & AudioFeedback (B12)", () => {
     manager.handleCommand(Command.START);
     expect(manager.getState().status).toBe(SessionStatus.ACTIVE);
     expect(manager.getState().reps).toBe(1);
-    expect(feedback.speak).toHaveBeenLastCalledWith("Resumed");
+    expect(feedback.speak).toHaveBeenLastCalledWith("Active");
 
     // Pause lalu Resume juga melanjutkan sesi
     manager.handleCommand(Command.PAUSE);
@@ -94,7 +94,7 @@ describe("SessionManager & AudioFeedback (B12)", () => {
     manager.handleCommand(Command.RESET);
     expect(manager.getState().reps).toBe(0);
     expect(manager.getState().status).toBe(SessionStatus.ACTIVE);
-    expect(feedback.speak).toHaveBeenLastCalledWith("Reset to zero");
+    expect(feedback.speak).toHaveBeenLastCalledWith("Cleared");
 
     // Stop berhenti total -> IDLE dan reps kembali 0
     manager.handlePose(makeSquatPose(90, 2400));
@@ -103,7 +103,7 @@ describe("SessionManager & AudioFeedback (B12)", () => {
     manager.handleCommand(Command.STOP);
     expect(manager.getState().status).toBe(SessionStatus.IDLE);
     expect(manager.getState().reps).toBe(0);
-    expect(feedback.speak).toHaveBeenLastCalledWith("Stopped");
+    expect(feedback.speak).toHaveBeenLastCalledWith("Finished");
     expect(sessionEvents.length).toBeGreaterThan(0);
   });
 
@@ -123,7 +123,7 @@ describe("SessionManager & AudioFeedback (B12)", () => {
     expect(manager.getState().reps).toBe(0);
     expect(manager.getState().phase).toBe("CALIBRATING");
     expect(manager.getState().calibrating).toBe(true);
-    expect(feedback.speak).toHaveBeenLastCalledWith("Switched to push up");
+    expect(feedback.speak).toHaveBeenLastCalledWith("Mode changed");
 
     // 20 frame kalibrasi posisi atas (noseY=120, shoulderWidth=100)
     for (let i = 0; i < 20; i += 1) {
@@ -144,7 +144,7 @@ describe("SessionManager & AudioFeedback (B12)", () => {
     manager.handleCommand(Command.SWITCH_JUMPING_JACK);
     expect(manager.getState().exercise).toBe(Exercise.JUMPING_JACK);
     expect(manager.getState().phase).toBe("CLOSED");
-    expect(feedback.speak).toHaveBeenLastCalledWith("Switched to jumping jack");
+    expect(feedback.speak).toHaveBeenLastCalledWith("Mode changed");
 
     manager.handleCommand(Command.SWITCH_SQUAT);
     expect(manager.getState().exercise).toBe(Exercise.SQUAT);

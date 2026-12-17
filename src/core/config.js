@@ -62,6 +62,9 @@ export const CONFIG = {
     // Pilih mesin ASR: "auto" = Web Speech dulu lalu Vosk, "webspeech" = paksa browser, "vosk" = paksa offline
     engine: "auto",
     speechLang: "en-US", // bahasa untuk Web Speech API
+    webSpeechRestartDelayMs: 700, // jeda sebelum menyalakan ulang Web Speech setelah sesi berakhir
+    webSpeechMaxFailures: 3, // kegagalan layanan berturut-turut sebelum beralih ke Vosk
+    voiceResumeGuardMs: 800, // tahan transkrip sekian ms setelah sistem selesai bersuara (buang gema)
   },
   // Threshold awal hanya tebakan/hasil prototipe, WAJIB dikalibrasi ulang pada B11 Tahap 2.
   exercises: {

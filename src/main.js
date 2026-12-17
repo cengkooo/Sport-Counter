@@ -2,7 +2,7 @@ import "./ui/styles.css";
 import { APP_NAME, APP_VERSION, CONFIG } from "./core/config.js";
 import { bus } from "./core/eventBus.js";
 import { Command, Events, Exercise, FlowDirection, emptyFlowResult, emptyPoseResult } from "./core/types.js";
-import { createSessionManager, wireSessionBus } from "./logic/index.js";
+import { createAudioFeedback, createSessionManager, wireSessionBus } from "./logic/index.js";
 import { createAudioModule } from "./modules/audio/audioModule.js";
 import { extractAudioFeatures } from "./modules/audio/dsp.js";
 import { createMicStream } from "./modules/audio/micStream.js";
@@ -25,7 +25,12 @@ let simPoseTs = 1000;
 let activeVideoUrl = null;
 let hasTriggeredAutoFlowPreload = false;
 
-const sessionManager = createSessionManager({ eventBus: bus });
+// Umpan balik audio dibuat di sini (bukan di dalam SessionManager) supaya status
+// "sedang bersuara" bisa dipakai membisukan mikrofon — mencegah suara sistem
+// tertangkap ulang oleh pengenal suara dan memicu perintah berulang tanpa henti.
+const audioFeedback = createAudioFeedback();
+
+const sessionManager = createSessionManager({ eventBus: bus, feedback: audioFeedback });
 wireSessionBus({ eventBus: bus, sessionManager });
 
 function revokeActiveVideoUrl() {
@@ -474,6 +479,13 @@ const audioModule = createAudioModule({
   },
 });
 
+// Bisukan transkrip selama sistem bersuara. Pengenal sengaja TIDAK dihentikan
+// (menghentikan-menyalakan ulang membuat sesi Web Speech mati permanen); jeda
+// pembuangan gema ditangani audioModule lewat voiceResumeGuardMs.
+audioFeedback.onSpeakingChange((speakingNow) => {
+  audioModule.setMuted(Boolean(speakingNow));
+});
+
 bus.on(Events.POSE, () => {
   if (poseModule.isRecording()) {
     audioPanel.setRecordingState({
@@ -549,6 +561,11 @@ function setVoiceStatus({ state, message, detail }) {
   }
 
   if (state === "listening") {
+    if (detail?.retrying) {
+      voiceStatusEl.textContent = `Suara: sambung ulang (${detail.reason ?? "gangguan"})…`;
+      voiceStatusEl.className = "status-line status-warn";
+      return;
+    }
     const engLabel = detail?.engine === "webspeech" ? "Web Speech" : "Vosk offline";
     voiceStatusEl.textContent = `Suara: siap (${engLabel}) — ucapkan “start”`;
     voiceStatusEl.className = "status-line status-ok";

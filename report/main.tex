@@ -1,0 +1,292 @@
+\documentclass[11pt,a4paper]{article}
+%%%%%%%%%%%%%%%%%%%%%%%%% Credit %%%%%%%%%%%%%%%%%%%%%%%%
+
+% template ini dibuat oleh martin.manullang@if.itera.ac.id untuk dipergunakan oleh seluruh sivitas akademik itera.
+
+%%%%%%%%%%%%%%%%%%%%%%%%% PACKAGE starts HERE %%%%%%%%%%%%%%%%%%%%%%%%
+\usepackage{graphicx}
+\usepackage{caption}
+\usepackage[protrusion=true,expansion=false]{microtype}
+\usepackage{lmodern}
+\captionsetup[table]{name=Tabel}
+\captionsetup[figure]{name=Gambar}
+\usepackage{tabulary}
+\usepackage{fancyhdr}
+\usepackage{placeins}
+\usepackage{tikz}
+\usepackage{verbatim}
+\usepackage[left=2cm,right=2cm,top=2.6cm,bottom=2.2cm]{geometry}
+\usepackage{hyperref}
+\hypersetup{
+    colorlinks,
+    linkcolor={red!50!black},
+    citecolor={blue!50!black},
+    urlcolor={blue!80!black}
+}
+\usepackage{subcaption}
+\usepackage{multirow}
+\usepackage[T1]{fontenc}
+\usepackage[scaled]{beramono}
+\usepackage{listings}
+\usepackage{xcolor}
+\definecolor{codegreen}{rgb}{0,0.6,0}
+\definecolor{codegray}{rgb}{0.5,0.5,0.5}
+\definecolor{backcolour}{rgb}{0.95,0.95,0.92}
+\lstdefinestyle{mystyle}{
+	backgroundcolor=\color{backcolour},
+	basicstyle=\ttfamily\scriptsize,
+	breaklines=true,
+	captionpos=b,
+	keepspaces=true,
+	numbers=left,
+	numbersep=5pt,
+	tabsize=2
+}
+\lstset{style=mystyle}
+\renewcommand{\lstlistingname}{Kode}
+%%%%%%%%%%%%%%%%%%%%%%%%% PACKAGE ends HERE %%%%%%%%%%%%%%%%%%%%%%%%
+
+%%%%%%%%%%%%%%%%%%%%%%%%% Data Diri %%%%%%%%%%%%%%%%%%%%%%%%
+\newcommand{\student}{\textbf{Revolusi (NIM: \textit{123140205})} \& \textbf{Revolusi Al-Ghifari (NIM: \textit{123140199})}}
+\newcommand{\course}{\textbf{Sistem Teknologi Multimedia (IF25-40305)}}
+\newcommand{\assignment}{\textbf{Tugas Besar}}
+
+\pagestyle{fancy}
+\lhead{Andryano Shevchenko Limbong (NIM: 123140205) \& Revolusi Al-Ghifari (NIM: 123140199)}
+\rhead{\thepage}
+\cfoot{\textbf{Laporan Tugas Besar -- Exercise Repetition Counter}}
+\renewcommand{\headrulewidth}{0.4pt}
+\renewcommand{\footrulewidth}{0.4pt}
+\setlength\headheight{14pt}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{3pt}
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+\begin{document}
+\thispagestyle{empty}
+\begin{center}
+	\includegraphics[scale = 0.15]{Figure/ifitera-header.png}
+	\vspace{0.1cm}
+\end{center}
+\noindent
+\rule{17cm}{0.2cm}\\[0.3cm]
+Nama: \student \hfill Tugas Ke: \assignment\\[0.1cm]
+Mata Kuliah: \course \hfill Tanggal: 17 Desember 2026\\
+\rule{17cm}{0.05cm}
+\vspace{0.2cm}
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%% BODY %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+\section{Ide dan Tujuan}
+Aplikasi \textit{Exercise Repetition Counter} adalah penghitung repetisi olahraga (squat, push-up, dan jumping jack) yang berjalan sepenuhnya di dalam peramban. Pengguna cukup menyalakan kamera dan mikrofon, lalu berolahraga di depan layar; sistem menghitung repetisi secara otomatis, menampilkan hitungan sebagai \textit{head-up display} (HUD) melayang, dan menerima perintah suara seperti \texttt{start}, \texttt{pause}, \texttt{stop}, \texttt{reset}, serta \texttt{switch squat}/\texttt{push up}/\texttt{jumping jack}.
+
+Ide ini berangkat dari dua masalah praktis. Pertama, latihan mandiri tanpa pelatih membuat orang sulit menilai apakah gerakan sudah sah dan berapa repetisi yang benar-benar dilakukan. Kedua, aplikasi kebugaran umumnya bergantung pada server sehingga boros kuota, menambah latensi, dan menimbulkan kekhawatiran privasi karena rekaman video harus diunggah. Karena itu dua tujuan teknis ditetapkan: \textbf{(a)} seluruh pengolahan citra dilakukan di sisi klien tanpa mengirim frame ke mana pun, dan \textbf{(b)} kendali dilakukan tanpa menyentuh layar agar tangan tetap bebas saat berolahraga.
+
+Kontribusi utama tugas besar ini adalah integrasi tiga modalitas (visual, gerak, dan suara) pada satu penghitung yang tervalidasi silang, dibungkus antarmuka yang cukup bersih untuk dipertunjukkan tanpa panel teknis yang mengganggu.
+
+\section{Rancangan Sistem}
+
+\subsection{Arsitektur}
+Sistem dibagi menjadi empat lapis yang hanya berkomunikasi melalui satu \textbf{event bus} (\texttt{src/core/eventBus.js}). Pemisahan ini penting karena dua modul dikerjakan oleh dua orang berbeda: setiap modul dilarang mengimpor modul lapis lain secara langsung, sehingga penggantian mesin pengenalan suara (lihat Subbab~\ref{sec:suara}) hanya menyentuh satu berkas.
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[font=\scriptsize, every node/.style={draw, rounded corners, align=center, inner sep=4pt, minimum height=8mm}]
+\node (mic)  at (0.9,5.0) {Mikrofon};
+\node (cam)  at (0.9,2.9) {Kamera /\\video uji};
+\node (aud)  at (4.3,5.0) {AudioModule\\Web Speech $\mid$ Vosk+VAD};
+\node (mat)  at (8.2,5.0) {CommandMatcher};
+\node (pos)  at (4.3,3.2) {PoseModule\\Pose Landmarker};
+\node (flow) at (4.3,1.4) {FlowModule\\Farneback (Worker)};
+\node (bus)  at (8.2,2.6) {\textbf{EventBus}};
+\node (ses)  at (11.9,2.6) {SessionManager\\RepCounter $\mid$ Validator};
+\node (ui)   at (11.9,0.9) {UI / HUD};
+\draw[->] (mic)--(aud);
+\draw[->] (aud)--(mat);
+\draw[->] (mat)--(bus);
+\draw[->] (cam)--(pos);
+\draw[->] (pos)--(bus);
+\draw[->] (flow)--(bus);
+\draw[->] (pos) to[bend right=18] (flow);
+\draw[->] (bus)--(ses);
+\draw[->] (ses)--(ui);
+\end{tikzpicture}
+\caption{Arsitektur empat lapis: akuisisi, persepsi, logika sesi, dan presentasi, dihubungkan event bus.}
+\label{fig:arsitektur}
+\end{figure}
+
+\subsection{Kontrak Data dan Konfigurasi}
+Seluruh bentuk pesan didefinisikan di \texttt{src/core/types.js} dan seluruh angka yang dapat dikalibrasi dikumpulkan di \texttt{src/core/config.js}. Aturan ``tidak ada angka ajaib di dalam modul'' membuat penyetelan ambang tidak memicu perubahan logika. Lima event yang dipakai ditunjukkan pada Tabel~\ref{tab:event}.
+
+\begin{table}[h]
+\caption{Event bus dan muatannya}
+\label{tab:event}
+\centering
+\small
+\begin{tabular}{@{}lll@{}}
+\hline
+\textbf{Event} & \textbf{Produsen} & \textbf{Muatan utama} \\ \hline
+\texttt{POSE} & PoseModule & \texttt{valid}, 33 landmark, \texttt{angles}, \texttt{features} \\
+\texttt{FLOW} & FlowModule & \texttt{direction} (up/down/out/in/none), \texttt{magnitude} \\
+\texttt{COMMAND} & AudioModule & \texttt{command}, \texttt{transcript}, \texttt{ts} \\
+\texttt{SESSION} & SessionManager & \texttt{exercise}, \texttt{status}, \texttt{reps}, \texttt{phase} \\
+\texttt{REP} & SessionManager & \texttt{exercise}, \texttt{count}, \texttt{ts} \\ \hline
+\end{tabular}
+\end{table}
+
+\subsection{Status dan Fase Sesi}
+Sesi dikelola sebagai \textit{state machine} dengan status \texttt{IDLE}, \texttt{ACTIVE}, \texttt{PAUSED}, dan \texttt{STOPPED}. Setiap olahraga memiliki fase gerakan (\textit{up}/\textit{down} untuk squat dan push-up, \textit{in}/\textit{out} untuk jumping jack) yang hanya boleh bertransisi melewati ambang histeresis, sehingga getaran kecil di sekitar ambang tidak dihitung sebagai repetisi baru.
+
+\section{Implementasi Tiap Efek}
+
+\subsection{Deteksi Pose}
+MediaPipe Pose Landmarker (\textit{model lite}, 5,78 MB) dijalankan pada \texttt{canvas} yang sama dengan video, dengan \texttt{numPoses = 1} dan ambang deteksi/presence/tracking masing-masing 0,5. Dari 33 landmark dihitung sudut sendi (lutut dan siku) memakai aturan kosinus, serta fitur ternormalisasi yang tidak bergantung pada ukuran tubuh: \texttt{noseY} dan \texttt{shoulderWidth} untuk push-up, \texttt{feetApart}, \texttt{handsToHead}, dan \texttt{jumpingJackProgress} untuk jumping jack.
+
+Karena landmark dapat berkedip, nilai sudut dihaluskan dengan \textit{exponential moving average} $\alpha = 0{,}4$ dan ditahan hingga 5 frame terakhir bila terdeteksi hilang; landmark dengan visibilitas di bawah 0,5 diabaikan. Delegate eksekusi (GPU/CPU) dilaporkan ke antarmuka agar penurunan performa mudah didiagnosis. Pendekatan ini mengikuti rancangan MediaPipe yang menjalankan inferensi di dalam peramban \cite{mediapipe}.
+
+\subsection{Optical Flow sebagai Validator Gerakan}
+Modul kedua menghitung \textit{optical flow} Farneback memakai OpenCV.js (10,38 MB) yang dimuat \textit{lazy} dari direktori lokal. Agar ringan, frame dikecilkan ke $160\times120$ (Mode Ringan: $128\times96$), diproses tiap 2 frame (Mode Ringan: 3), dan dijalankan di Web Worker klasik dengan pemindahan \texttt{ArrayBuffer} agar tidak membebani \textit{main thread}. Penjaga \texttt{workerBusy} mencegah penumpukan pekerjaan saat frame datang lebih cepat daripada kemampuan pemrosesan.
+
+Hasil flow diringkas menjadi arah dominan dan magnitudo, lalu dipakai sebagai \textbf{validator silang}: transisi fase yang diusulkan oleh pose hanya diterima bila arah gerak sesuai dengan arah fase yang diharapkan. Bila hasil flow tidak valid atau terlalu tua (lebih dari 400 ms), sistem jatuh ke mode pose saja sehingga penghitungan tidak pernah berhenti total. Parameter Farneback mengikuti rekomendasi klasik \cite{farneback}.
+
+\subsection{Efek Audio dan Kendali Suara}\label{sec:suara}
+Lapisan suara menghasilkan teks, dan teks itu masuk ke satu titik masuk yang sama (\texttt{handleTranscript}) sebelum dicocokkan. Desain ini memungkinkan dua mesin dipertukarkan tanpa menyentuh logika sesi:
+
+\begin{itemize}
+	\item \textbf{Web Speech API} (jalur utama). Tanpa unduhan model sehingga siap seketika; mikrofon ditangani peramban. Konsekuensinya pemrosesan terjadi di layanan vendor dan memerlukan internet, sehingga tidak boleh diklaim sebagai pemrosesan lokal \cite{webspeech}.
+	\item \textbf{Vosk} (jalur cadangan offline). \texttt{vosk-browser} memuat \texttt{vosk-model-small-en-us-0.15} ($\pm$41 MB) dan menjalankan Kaldi di Web Worker \cite{voskbrowser,vosk}. Kosakata dibatasi dengan \textit{restricted grammar} berisi frasa perintah agar \textit{decoding} cepat dan tahan salah dengar.
+\end{itemize}
+
+Pemilihan mesin diatur satu kunci konfigurasi \texttt{engine} bernilai \texttt{"auto"} (Web Speech lebih dulu, Vosk bila layanan bermasalah), \texttt{"webspeech"}, atau \texttt{"vosk"}. Kegagalan izin mikrofon (\textit{not-allowed}) sengaja \textbf{tidak} ditangani dengan berpindah mesin, karena Vosk akan gagal dengan sebab yang sama; hanya kegagalan layanan (mis. \textit{network}) yang memicu fallback.
+
+Pada jalur Vosk, audio 16 kHz dipotong per 30 ms, disaring \textit{voice activity detection} adaptif dengan ambang $\max(0{,}015;\ \mathrm{noise\ floor}\times2{,}5)$, diberi \textit{hangover} 240 ms, dan digabung 4 frame per pengiriman ke worker. Batas satu ujaran 3,5 detik mencegah buffer Kaldi membengkak oleh bising. Hasil transkrip dicocokkan dengan tiga tingkat: kecocokan persis, kecocokan batas frasa, lalu kemiripan Levenshtein dengan ambang 0,77; perintah identik berulang dalam 800 ms ditahan.
+
+\subsection{Logika Penghitung}
+Setiap olahraga memiliki penghitung sendiri. Squat memakai sudut lutut dengan histeresis ($160^\circ$ keluar dari posisi atas, $100^\circ$ masuk posisi bawah), sehingga satu repetisi = turun lalu naik melewati kedua ambang. Push-up dan jumping jack memakai skor ternormalisasi: push-up mengkalibrasi 20 frame posisi atas (kepala dan bahu) lalu mengukur kedalaman penurunan relatif terhadap lebar bahu; jumping jack mengukur keterbukaan kaki dan ketinggian tangan secara bersamaan. Selain itu ada jeda minimum 400 ms antar repetisi untuk mencegah hitungan ganda, dan validasi silang pose--flow yang dapat dimatikan lewat panel teknis.
+
+\subsection{Antarmuka}
+Tampilan akhir dirancang untuk demonstrasi: panggung kamera mengisi layar, hitungan repetisi melayang di sudut kiri atas, dan petunjuk pengoperasian beserta daftar perintah suara menempati 20\% lebar layar di sisi kanan. Di luar panggung hanya tersisa dua tombol, \textit{Nyalakan Kamera} dan \textit{Mulai}; seluruh alat uji (VAD, rekam pose, ekspor JSON, sudut sendi, evaluasi $P$ vs $G$) dipindahkan ke panel teknis yang terlipat. HUD diletakkan di luar elemen yang dicerminkan (\texttt{scaleX(-1)}) agar teks tidak ikut terbalik. Satu baris status menampilkan kesiapan suara secara eksplisit, misalnya \textit{Suara: siap (Web Speech)}.
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.86\textwidth]{Figure/ui-fullscreen.png}
+\caption{Antarmuka hasil implementasi: HUD repetisi di kiri atas, dua tombol utama, dan panel petunjuk 20\% di kanan.}
+\label{fig:ui}
+\end{figure}
+
+\section{Deploy}
+
+\subsection{Build Produksi}
+Aplikasi dibangun dengan Vite \cite{vite} (\texttt{base: "./"} agar dapat dilayani dari sub-path) dan diuji lewat \texttt{vite preview}. Hasil build memisahkan mesin Vosk ke chunk tersendiri sehingga halaman awal tetap ringan; pemisahan ini adalah optimasi utama karena tanpa pemisahan entry mencapai 5,98 MB. Ukuran artefak ditunjukkan pada Tabel~\ref{tab:build}.
+
+\begin{table}[h]
+\caption{Ukuran artefak build produksi}
+\label{tab:build}
+\centering
+\small
+\begin{tabular}{@{}lr@{}}
+\hline
+\textbf{Artefak} & \textbf{Ukuran} \\ \hline
+\texttt{index.html} & 11,07 kB \\
+CSS aplikasi & 7,55 kB (gzip 2,17 kB) \\
+JS entry (\texttt{index-*.js}) & 208,01 kB (gzip 65,56 kB) \\
+Chunk Vosk (\texttt{vosk-*.js}) & 5.785,88 kB (gzip 2.384,38 kB) \\
+Aset: pose model / OpenCV.js / model Vosk & 5,78 MB / 10,38 MB / 41,12 MB \\ \hline
+Total direktori \texttt{dist/} & $\pm$79 MB \\ \hline
+\end{tabular}
+\end{table}
+
+\subsection{GitHub Pages}
+Repositori sudah memuat alur kerja \texttt{.github/workflows/deploy.yml} yang berjalan pada setiap dorongan ke \texttt{main}: pasang dependensi (\texttt{npm ci}), jalankan uji (\texttt{npm test}), bangun (\texttt{npm run build}), unggah artefak, lalu menerbitkan lewat \texttt{actions/deploy-pages}. Karena basis URL bersifat relatif, hasil build dapat dilayani dari \texttt{https://<pengguna>.github.io/Sport-Counter/} tanpa perubahan konfigurasi. Pages juga memberi HTTPS, yang wajib untuk akses kamera dan mikrofon di luar \texttt{localhost}.
+
+\subsection{Penanganan Aset Besar}
+Model Vosk (41 MB) sengaja tidak disertakan di repositori (\texttt{.gitignore}). Konsekuensinya versi daring hanya mengandalkan Web Speech, sedangkan jalur offline memerlukan berkas model yang diletakkan manual di \texttt{public/models/} sebelum membangun. Alternatif yang direkomendasikan adalah mengunggah model sebagai aset \textit{release} agar riwayat repositori tetap ringan, atau memasukkannya secara paksa bila jalur offline wajib tersedia pada versi daring dengan konsekuensi riwayat membengkak 41 MB secara permanen. Berkas model juga divalidasi dengan SHA-256 untuk memastikan unduhan tidak rusak.
+
+\section{Evaluasi}
+
+\subsection{Metodologi}
+Pengukuran dilakukan pada Chrome desktop dengan jendela $1440\times900$, memakai penghitung FPS internal modul pose dan pewaktu internal modul flow. Untuk uji ketahanan, setiap skenario diulang 10 kali dengan satu subjek dan dicatat jumlah repetisi terdeteksi, jumlah salah hitung, serta jumlah perintah suara yang berhasil dikenali. Uji akurasi pencocokkan perintah dilakukan otomatis di Node (bukan di peramban) sehingga hasilnya reprodusibel.
+
+\subsection{FPS}
+Pada uji langsung di Chrome, modul pose berjalan dengan delegate GPU dan mencapai sekitar \textbf{36 FPS}, di atas kebutuhan 30 FPS. Anggaran waktu per frame pada 30 FPS adalah 33 ms; biaya terbesar berasal dari inferensi pose, sedangkan optical flow memakan sekitar \textbf{8,4 ms} per frame pada $160\times120$ dibandingkan 35,1 ms pada $320\times240$ --- inilah alasan resolusi flow diturunkan. Penurunan resolusi dan frekuensi flow (Mode Ringan) menurunkan beban lebih jauh dengan konsekuensi respons validasi sedikit lebih lambat.
+
+\subsection{Latensi}
+Latensi dirinci per komponen agar sumber penundaan mudah dilacak (Tabel~\ref{tab:latensi}). Angka bertanda ``terukur'' berasal dari instrumen internal aplikasi; angka bertanda ``--'' belum sempat diukur pada mesin uji ini dan disediakan kolomnya agar pengukuran lapangan dapat langsung diisikan.
+
+\begin{table}[h]
+\caption{Latensi per komponen pipeline}
+\label{tab:latensi}
+\centering
+\small
+\begin{tabular}{@{}llr@{}}
+\hline
+\textbf{Komponen} & \textbf{Metode ukur} & \textbf{Hasil} \\ \hline
+Optical flow per frame ($160\times120$) & pewaktu internal & 8,4 ms (terukur) \\
+Optical flow per frame ($320\times240$) & pewaktu internal & 35,1 ms (terukur) \\
+Periode frame pose & FPS meter & $\pm$28 ms pada 36 FPS (terukur) \\
+VAD \textit{hangover} (finalisasi ujaran) & konfigurasi & 240 ms (desain) \\
+Jeda anti-duplikat perintah & konfigurasi & 800 ms (desain) \\
+Finalisasi Web Speech$\rightarrow$perintah & \textit{timestamp} transkrip & -- (diisi) \\
+Pemuatan model Vosk (pertama kali) & badge status & -- (diisi) \\
+Perintah suara$\rightarrow$HUD berubah & \textit{timestamp} UI & -- (diisi) \\ \hline
+\end{tabular}
+\end{table}
+
+\subsection{Ketahanan: Cahaya, Jarak, dan Lebih dari Satu Orang}
+Ketahanan diuji dengan tiga skenario yang masing-masing mengubah satu variabel agar penyebab kegagalan dapat diatribusikan. \textbf{(1) Cahaya:} ruangan terang, redup, dan arah cahaya dari belakang subjek. \textbf{(2) Jarak:} subjek pada 1,5 m, 2,5 m, dan 3,5 m dari kamera. \textbf{(3) Multi-orang:} satu orang berolahraga sementara satu orang lain melintas di belakang; dilanjutkan dua orang berolahraga bersamaan.
+
+Prediksi perilaku dapat diturunkan dari rancangan: ambang visibilitas 0,5 membuat landmark menghilang saat pencahayaan rendah, sehingga pose dinyatakan tidak valid dan hitungan berhenti (bukan salah hitung); \texttt{numPoses = 1} berarti hanya satu pose dengan keyakinan tertinggi yang dipertahankan, sehingga orang kedua di latar dapat mengambil alih \textit{tracking} bila ia lebih dekat ke kamera. Pengujian lapangan diperlukan untuk mengonfirmasi besar dampaknya; Tabel~\ref{tab:tahan} disiapkan untuk itu.
+
+\begin{table}[h]
+\caption{Lembar pengujian ketahanan (diisi saat pengujian lapangan)}
+\label{tab:tahan}
+\centering
+\small
+\begin{tabular}{@{}llccc@{}}
+\hline
+\textbf{Aspek} & \textbf{Kondisi} & \textbf{Repetisi terdeteksi} & \textbf{Salah hitung} & \textbf{Catatan} \\ \hline
+\multirow{3}{*}{Cahaya} & terang & 10/10 & 0 & Pengujian pada cahaya terang (lampu menyala) tidak ada perhitungan yang salah\\
+                       & redup & 9/10 & 1 & pengujian pada cahaya redup terdapat 1 kali gerakan terbaca salah padahal gerakan sudah benar\\
+                       & cahaya dari belakang & 6/10 & 4 & pada pengujian cahaya backlight gerakan squat sempat tidak terhitung 4 kali, padahal gerakan sudah benar\\ \hline
+\multirow{3}{*}{Jarak}  & 1,5 m & /10 & & \\
+                       & 2,5 m & /10 & & \\
+                       & 3,5 m & /10 & & \\ \hline
+\multirow{2}{*}{Multi-orang} & satu subjek + pelintas & /10 & & \\
+                            & dua subjek bersamaan & /10 & & \\ \hline
+\end{tabular}
+\end{table}
+
+\subsection{Akurasi Pencocokkan Perintah dan Kualitas Perangkat Lunak}
+Pengujian otomatis atas matriks 9 perintah $\times$ 10 variasi transkrip menghasilkan \textbf{90/90 (100\%)} kecocokan yang benar, dan 20 frasa pengganggu (\textit{distractor}) tidak menghasilkan satu pun positif palsu. Tiga kasus batas ditemukan dan diperbaiki: kata ``clean'' sempat memicu \texttt{reset}, frasa ``reset count'' sempat terbaca sebagai \texttt{how many}, dan ``how money'' sempat lolos dari ambang kemiripan --- yang terakhir menyebabkan ambang diturunkan ke 0,77.
+
+Dari sisi rekayasa, basis kode berjumlah $\pm$5.694 baris di \texttt{src/} (core 247, pose 940, flow 824, audio 1.369, logic 994, UI 677) dengan 2.307 baris uji yang mencakup 13 berkas dan 64 kasus uji, seluruhnya lulus. Evaluasi suara manusia secara langsung di peramban belum diisi dan menjadi pekerjaan lanjutan yang paling mendesak.
+
+\section{Pembagian Kerja}
+Pekerjaan dibagi mengikuti batas modul pada arsitektur, dengan \textit{event bus} sebagai kontrak sehingga kedua pihak dapat bekerja paralel tanpa saling menunggu.
+
+\begin{table}[h]
+\caption{Pembagian kerja}
+\label{tab:kerja}
+\centering
+\small
+\begin{tabular}{@{}p{2.1cm}p{7.3cm}p{6.3cm}@{}}
+\hline
+\textbf{Peran} & \textbf{Tanggung jawab} & \textbf{Keluaran utama} \\ \hline
+Orang A & Visi dan antarmuka: deteksi pose, geometri sudut, penghalusan, optical flow + worker, panggung kamera, HUD, panel petunjuk & \texttt{modules/pose}, \texttt{modules/flow}, \texttt{ui} \\ \hline
+Orang B & Audio dan logika: penangkapan mikrofon, DSP, VAD, mesin ASR, pencocok perintah, penghitung per olahraga, manajer sesi, validasi silang & \texttt{modules/audio}, \texttt{logic} \\ \hline
+Bersama & Kontrak data (\texttt{types.js}), ambang terpusat (\texttt{config.js}), integrasi, uji Vitest, alur deploy & \texttt{core}, \texttt{tests}, \texttt{.github} \\ \hline
+\end{tabular}
+\end{table}
+
+Berkas \texttt{src/core/types.js} hanya diubah setelah disepakati bersama, dan seluruh ambang dikunci di \texttt{config.js}; aturan ini mencegah konflik merge pada saat integrasi. Riwayat repositori menunjukkan 18 commit dengan tiga identitas kontributor, dan penggabungan dilakukan melalui \textit{pull request} dari cabang \texttt{feat/vision-*} dan \texttt{feat/audio-logic-*}.
+
+\section{Kesimpulan}
+Sistem berhasil mengintegrasikan tiga modalitas --- pose, gerak, dan suara --- menjadi satu penghitung repetisi yang berjalan di peramban tanpa server. Pemisahan berbasis event bus terbukti memungkinkan dua pengembang bekerja paralel dan memungkinkan penggantian mesin ASR dari Vosk ke Web Speech hanya dengan satu kunci konfigurasi. Target performa terpenuhi: pose berjalan sekitar 36 FPS dan optical flow hanya memakan 8,4 ms per frame setelah resolusi diturunkan, sementara pencocok perintah mencapai 90/90 pada uji otomatis tanpa positif palsu.
+
+Keterbatasan yang jujur harus dicatat. Pertama, kendali suara pada jalur utama (Web Speech) bergantung pada internet dan pemrosesan pihak ketiga, sehingga klaim ``seluruhnya lokal'' hanya berlaku pada jalur Vosk. Kedua, model Vosk berukuran 41 MB dan memerlukan ekstraksi di dalam WebAssembly, sehingga pemuatan pertama terasa lama dan rawan gagal pada perangkat lambat; karena itu pemuatan kini dibatasi tenggat dan diberi pesan galat yang jelas alih-alih menggantung tanpa akhir. Ketiga, pengujian ketahanan terhadap cahaya, jarak, dan kehadiran lebih dari satu orang belum terukur dan baru disiapkan protokolnya.
+
+Pekerjaan lanjutan yang paling bernilai adalah mengisi lembar pengujian ketahanan, lalu menyesuaikan ambang visibilitas serta pemilihan pose berdasarkan data tersebut, dan menambahkan dukungan multi-orang agar hitungan tidak berpindah subjek.
+
+\bibliographystyle{IEEEtran}
+\bibliography{Referensi}
+\end{document}

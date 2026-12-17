@@ -84,8 +84,14 @@ export function createSessionManager(options = {}) {
     const nextNotice =
       calibratingNow && state.status === SessionStatus.ACTIVE ? CALIBRATION_NOTICE : null;
     syncFromCounter(nextNotice);
+    // Nama olahraga hanya ditampilkan di layar, TIDAK diucapkan: kalimat berisi
+    // nama olahraga ("switched to push up") mudah tertangkap kembali oleh mikrofon
+    // dan memicu perintah switch berulang tanpa henti.
+    if (!nextNotice) {
+      state.notice = `Olahraga aktif: ${EXERCISE_SPOKEN_NAME[nextExercise] ?? nextExercise}.`;
+    }
     emitSession();
-    feedback.speak(`Switched to ${EXERCISE_SPOKEN_NAME[nextExercise] ?? nextExercise}`);
+    feedback.speak("Mode changed");
   }
 
   /**
@@ -111,12 +117,12 @@ export function createSessionManager(options = {}) {
           const calibratingNow = counter.isCalibrating?.() ?? false;
           syncFromCounter(calibratingNow ? CALIBRATION_NOTICE : null);
           emitSession();
-          feedback.speak("Started");
+          feedback.speak("Counting");
         } else if (state.status === SessionStatus.PAUSED) {
           state.status = SessionStatus.ACTIVE;
           state.notice = null;
           emitSession();
-          feedback.speak("Resumed");
+          feedback.speak("Active");
         } else {
           emitSession();
         }
@@ -127,7 +133,7 @@ export function createSessionManager(options = {}) {
           state.status = SessionStatus.PAUSED;
           state.notice = "Sesi dijeda. Ucapkan 'start' atau 'resume' untuk lanjut.";
           emitSession();
-          feedback.speak("Paused");
+          feedback.speak("Waiting");
         } else {
           state.notice = "Tidak ada sesi yang sedang berjalan.";
           emitSession();
@@ -139,7 +145,7 @@ export function createSessionManager(options = {}) {
           state.status = SessionStatus.ACTIVE;
           state.notice = null;
           emitSession();
-          feedback.speak("Resumed");
+          feedback.speak("Active");
         } else if (state.status === SessionStatus.IDLE) {
           state.notice = "Sesi belum dimulai. Ucapkan 'start' untuk mulai.";
           emitSession();
@@ -157,7 +163,7 @@ export function createSessionManager(options = {}) {
           state.status = SessionStatus.IDLE;
           syncFromCounter("Sesi dihentikan.");
           emitSession();
-          feedback.speak("Stopped");
+          feedback.speak("Finished");
         } else {
           state.notice = "Sesi sudah berhenti.";
           emitSession();
@@ -168,7 +174,7 @@ export function createSessionManager(options = {}) {
         counter.reset();
         syncFromCounter("Hitungan di-reset.");
         emitSession();
-        feedback.speak("Reset to zero");
+        feedback.speak("Cleared");
         break;
 
       case Command.HOW_MANY: {

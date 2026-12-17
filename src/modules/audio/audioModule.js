@@ -60,6 +60,18 @@ export function createAudioModule(options = {}) {
   let running = false;
   let webEngine = null;
   let activeEngine = "vosk";
+  // true selama sistem bersuara (umpan balik TTS): semua transkrip dan frame
+  // dibuang supaya ucapan sistem tidak terbaca ulang sebagai perintah.
+  let muted = false;
+  // Kegagalan layanan Web Speech berturut-turut; sesi pengenalan memang ditutup
+  // berkala oleh Chrome/Edge sehingga putus sesaat bukan alasan ganti mesin.
+  let webSpeechFailures = 0;
+  let webSpeechRetryTimer = null;
+  const webSpeechMaxFailures = Number(CONFIG.audio.webSpeechMaxFailures) || 3;
+  // Batas waktu pembuangan transkrip setelah sistem selesai bersuara, supaya
+  // gema ucapan yang baru sampai ke pengenal tidak ikut jadi perintah.
+  let ignoreResultsUntil = 0;
+  const voiceResumeGuardMs = Number(CONFIG.audio.voiceResumeGuardMs) || 900;
   let modelLoaded = false;
   let preloadPromise = null;
   let lastLoadStats = null;
@@ -133,6 +145,7 @@ export function createAudioModule(options = {}) {
   }
 
   function handleTranscript(rawTranscript, ts = now()) {
+    if (muted) return null;
     const transcript = typeof rawTranscript === "string" ? rawTranscript.trim() : "";
     if (!transcript) return null;
 
@@ -173,6 +186,7 @@ export function createAudioModule(options = {}) {
    * @param {number} [ts]
    */
   function handleFrame(frame, ts = now()) {
+    if (muted) return null;
     const { rms, zcr } = extractAudioFeatures(frame);
     const vadResult = vad.process(rms);
 
@@ -220,6 +234,41 @@ export function createAudioModule(options = {}) {
   }
 
   /**
+   * Bisukan/bunyikan pengenalan suara. Dipakai oleh umpan balik TTS.
+   *
+   * Penting: pengenal TIDAK dihentikan saat bisu. Menghentikan lalu menyalakan
+   * ulang pengenal setiap kali sistem bersuara membuat sesi Web Speech di Chrome
+   * mati-permanen (restart bertabrakan dengan onend -> InvalidStateError), dan
+   * itulah yang membuat perintah suara hanya bisa dipakai sekali. Cukup tahan
+   * transkripnya, lalu tahan sebentar lagi setelah bunyi untuk membuang gema.
+   * @param {boolean} flag
+   */
+  function setMuted(flag) {
+    const next = Boolean(flag);
+    if (muted === next) return;
+    muted = next;
+    if (!next) {
+      ignoreResultsUntil = Date.now() + voiceResumeGuardMs;
+    }
+  }
+
+  function isMuted() {
+    return muted;
+  }
+
+  /** Coba nyalakan ulang Web Speech setelah gangguan sesaat. */
+  function scheduleWebSpeechRetry() {
+    if (webSpeechRetryTimer !== null) clearTimeout(webSpeechRetryTimer);
+    webSpeechRetryTimer = setTimeout(() => {
+      webSpeechRetryTimer = null;
+      if (!running || muted || !webEngine) return;
+      void Promise.resolve(webEngine.start()).catch(() => {
+        // Percobaan berikutnya dijadwalkan oleh onError bila masih gagal.
+      });
+    }, Number(CONFIG.audio.webSpeechRestartDelayMs) || 700);
+  }
+
+  /**
    * Nyalakan Vosk offline (model lokal, pipeline DSP+VAD internal).
    * @returns {Promise<{loadTimeMs: number|null, grammarActive: boolean}>}
    */
@@ -228,6 +277,7 @@ export function createAudioModule(options = {}) {
 
     if (!engineSubscribed) {
       engine.onResult((text) => {
+        if (muted || Date.now() < ignoreResultsUntil) return;
         handleTranscript(text, now());
       });
       engineSubscribed = true;
@@ -268,15 +318,37 @@ export function createAudioModule(options = {}) {
 
     if (!webEngine) {
       webEngine = webSpeechFactory({ lang: CONFIG.audio.speechLang ?? "en-US" });
-      webEngine.onResult((text) => handleTranscript(text, now()));
+      webEngine.onResult((text) => {
+        if (muted || Date.now() < ignoreResultsUntil) return;
+        webSpeechFailures = 0;
+        handleTranscript(text, now());
+      });
       webEngine.onError((code) => {
         if (code === "not-allowed" || code === "service-not-allowed") {
           running = false;
           emitStatus("error", "Izin mikrofon ditolak browser.", code);
           return;
         }
-        // Gangguan layanan (mis. "network") → pindah ke Vosk offline tanpa membuang sesi.
-        emitStatus("error", `Web Speech bermasalah (${code}). Beralih ke Vosk offline...`, code);
+
+        // Putus sesaat (mis. "network" saat Chrome/Edge menutup lalu membuka ulang
+        // sesi pengenalan) BUKAN alasan membuang mesin ini. Coba nyalakan ulang
+        // lebih dulu; Vosk baru dipakai setelah beberapa kegagalan berturut-turut.
+        webSpeechFailures += 1;
+        if (webSpeechFailures < webSpeechMaxFailures) {
+          emitStatus(
+            "listening",
+            `Web Speech terputus (${code}), menyambung ulang (${webSpeechFailures}/${webSpeechMaxFailures})...`,
+            { engine: "webspeech", retrying: true, reason: code, attempt: webSpeechFailures },
+          );
+          scheduleWebSpeechRetry();
+          return;
+        }
+
+        emitStatus(
+          "error",
+          `Web Speech gagal ${webSpeechFailures}x (${code}). Beralih ke Vosk offline...`,
+          code,
+        );
         void switchToVosk();
       });
     }
@@ -285,12 +357,18 @@ export function createAudioModule(options = {}) {
     await webEngine.start();
     running = true;
     activeEngine = "webspeech";
+    webSpeechFailures = 0;
     emitStatus("listening", "Mikrofon aktif (Web Speech).", { engine: "webspeech" });
     return true;
   }
 
   /** Hentikan Web Speech lalu jalankan Vosk sebagai cadangan. */
   async function switchToVosk() {
+    webSpeechFailures = 0;
+    if (webSpeechRetryTimer !== null) {
+      clearTimeout(webSpeechRetryTimer);
+      webSpeechRetryTimer = null;
+    }
     try {
       if (webEngine) await webEngine.stop();
     } catch {
@@ -337,6 +415,10 @@ export function createAudioModule(options = {}) {
 
   async function stop() {
     running = false;
+    if (webSpeechRetryTimer !== null) {
+      clearTimeout(webSpeechRetryTimer);
+      webSpeechRetryTimer = null;
+    }
     preRoll = [];
     pendingSpeechFrames = [];
     speechStartedAt = null;
@@ -380,6 +462,8 @@ export function createAudioModule(options = {}) {
     handleFrame,
     handleTranscript,
     isRunning,
+    setMuted,
+    isMuted,
     getVadState: () => vad.getState(),
     getEngineStats: () => engine.getStats(),
     getEngineInfo: () => ({
