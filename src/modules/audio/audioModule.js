@@ -6,6 +6,7 @@ import { extractAudioFeatures } from "./dsp.js";
 import { createMicStream } from "./micStream.js";
 import { createVad } from "./vad.js";
 import { createVoskEngine } from "./voskEngine.js";
+import { createWebSpeechEngine, isWebSpeechSupported } from "./webSpeechEngine.js";
 
 /**
  * Orkestrasi pipeline Fase 1:
@@ -45,6 +46,9 @@ export function createAudioModule(options = {}) {
   const micFactory = options.micFactory ?? createMicStream;
   const engineFactory = options.engineFactory ?? createVoskEngine;
   const now = options.now ?? (() => performance.now());
+  // Mesin ASR: "auto" mencoba Web Speech lebih dulu (0 MB, instan), lalu jatuh ke Vosk offline.
+  const engineMode = options.engineMode ?? CONFIG.audio.engine ?? "auto";
+  const webSpeechFactory = options.webSpeechFactory ?? createWebSpeechEngine;
 
   const vad = createVad({ frameMs, ...(options.vadOptions ?? {}) });
   const engine = engineFactory({
@@ -54,6 +58,8 @@ export function createAudioModule(options = {}) {
 
   let mic = null;
   let running = false;
+  let webEngine = null;
+  let activeEngine = "vosk";
   let modelLoaded = false;
   let preloadPromise = null;
   let lastLoadStats = null;
@@ -213,39 +219,114 @@ export function createAudioModule(options = {}) {
     return { rms, zcr, vad: vadResult, ts };
   }
 
+  /**
+   * Nyalakan Vosk offline (model lokal, pipeline DSP+VAD internal).
+   * @returns {Promise<{loadTimeMs: number|null, grammarActive: boolean}>}
+   */
+  async function startVosk() {
+    const stats = await preload();
+
+    if (!engineSubscribed) {
+      engine.onResult((text) => {
+        handleTranscript(text, now());
+      });
+      engineSubscribed = true;
+    }
+
+    emitStatus("starting_mic", "Meminta izin mikrofon...");
+    vad.reset();
+    preRoll = [];
+    pendingSpeechFrames = [];
+    speechStartedAt = null;
+
+    mic = await micFactory({
+      sampleRate,
+      frameMs,
+      onFrame: (frame, ts) => handleFrame(frame, ts),
+      onError: (message) => {
+        running = false;
+        mic = null;
+        emitStatus("error", message);
+      },
+    });
+
+    running = true;
+    activeEngine = "vosk";
+    emitStatus("listening", "Mikrofon aktif (Vosk offline). Mengkalibrasi kebisingan latar...", {
+      engine: "vosk",
+    });
+    return stats;
+  }
+
+  /**
+   * Coba jalankan Web Speech API. Web Speech menangani mikrofonnya sendiri, sehingga
+   * DSP/VAD/buffer PCM internal dilewati dan transkrip langsung masuk ke matcher.
+   * @returns {Promise<boolean>} true bila berhasil aktif
+   */
+  async function startWebSpeech() {
+    if (engineMode === "vosk" || !isWebSpeechSupported()) return false;
+
+    if (!webEngine) {
+      webEngine = webSpeechFactory({ lang: CONFIG.audio.speechLang ?? "en-US" });
+      webEngine.onResult((text) => handleTranscript(text, now()));
+      webEngine.onError((code) => {
+        if (code === "not-allowed" || code === "service-not-allowed") {
+          running = false;
+          emitStatus("error", "Izin mikrofon ditolak browser.", code);
+          return;
+        }
+        // Gangguan layanan (mis. "network") → pindah ke Vosk offline tanpa membuang sesi.
+        emitStatus("error", `Web Speech bermasalah (${code}). Beralih ke Vosk offline...`, code);
+        void switchToVosk();
+      });
+    }
+
+    emitStatus("starting_mic", "Menyiapkan pengenalan suara browser...");
+    await webEngine.start();
+    running = true;
+    activeEngine = "webspeech";
+    emitStatus("listening", "Mikrofon aktif (Web Speech).", { engine: "webspeech" });
+    return true;
+  }
+
+  /** Hentikan Web Speech lalu jalankan Vosk sebagai cadangan. */
+  async function switchToVosk() {
+    try {
+      if (webEngine) await webEngine.stop();
+    } catch {
+      // abaikan
+    }
+    try {
+      await startVosk();
+    } catch (err) {
+      running = false;
+      const message = err instanceof Error ? err.message : "Gagal memuat Vosk.";
+      emitStatus("error", message, err);
+    }
+  }
+
   async function start() {
-    if (running) return engine.getStats();
+    if (running) {
+      return activeEngine === "webspeech" ? { engine: "webspeech" } : engine.getStats();
+    }
 
     try {
-      const stats = await preload();
-
-      if (!engineSubscribed) {
-        engine.onResult((text) => {
-          handleTranscript(text, now());
-        });
-        engineSubscribed = true;
+      if (await startWebSpeech()) return { engine: "webspeech" };
+    } catch (err) {
+      emitStatus(
+        "loading_model",
+        "Web Speech gagal dimulai, beralih ke Vosk offline...",
+        err instanceof Error ? err.message : String(err),
+      );
+      try {
+        if (webEngine) await webEngine.stop();
+      } catch {
+        // abaikan
       }
+    }
 
-      emitStatus("starting_mic", "Meminta izin mikrofon...");
-      vad.reset();
-      preRoll = [];
-      pendingSpeechFrames = [];
-      speechStartedAt = null;
-
-      mic = await micFactory({
-        sampleRate,
-        frameMs,
-        onFrame: (frame, ts) => handleFrame(frame, ts),
-        onError: (message) => {
-          running = false;
-          mic = null;
-          emitStatus("error", message);
-        },
-      });
-
-      running = true;
-      emitStatus("listening", "Mikrofon aktif. Mengkalibrasi kebisingan latar...");
-      return stats;
+    try {
+      return await startVosk();
     } catch (err) {
       running = false;
       const message = err instanceof Error ? err.message : "Gagal memulai modul audio.";
@@ -259,6 +340,13 @@ export function createAudioModule(options = {}) {
     preRoll = [];
     pendingSpeechFrames = [];
     speechStartedAt = null;
+    if (webEngine) {
+      try {
+        await webEngine.stop();
+      } catch {
+        // abaikan
+      }
+    }
     if (mic) {
       await mic.stop();
       mic = null;
@@ -268,6 +356,10 @@ export function createAudioModule(options = {}) {
 
   async function dispose() {
     await stop();
+    if (webEngine) {
+      webEngine.dispose();
+      webEngine = null;
+    }
     engine.dispose();
     engineSubscribed = false;
     modelLoaded = false;
@@ -290,5 +382,10 @@ export function createAudioModule(options = {}) {
     isRunning,
     getVadState: () => vad.getState(),
     getEngineStats: () => engine.getStats(),
+    getEngineInfo: () => ({
+      requested: engineMode,
+      active: activeEngine,
+      webSpeechSupported: isWebSpeechSupported(),
+    }),
   };
 }

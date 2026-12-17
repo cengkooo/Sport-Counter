@@ -74,7 +74,7 @@ export function createStatusPanelView(options) {
     const isPaused = state.status === SessionStatus.PAUSED;
 
     btnStart.disabled = isActive;
-    btnStart.textContent = isPaused ? "Lanjut (start)" : "Mulai (start)";
+    btnStart.textContent = isPaused ? "Lanjut" : "Mulai";
     btnPause.disabled = !isActive;
     btnStop.disabled = isIdle;
     btnReset.disabled = isIdle && (state.reps ?? 0) === 0;

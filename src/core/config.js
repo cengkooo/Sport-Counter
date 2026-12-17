@@ -58,6 +58,10 @@ export const CONFIG = {
     commandCooldownMs: 800, // jeda anti duplikat perintah identik beruntun
     autoPreloadOnCameraStart: false, // muat Vosk hanya saat tombol Mic atau Preload ditekan
     modelUrl: "./models/vosk-model-small-en-us-0.15.tar.gz",
+    modelLoadTimeoutMs: 180000, // batas tunggu pemuatan model; lewat ini dianggap gagal (bukan menggantung)
+    // Pilih mesin ASR: "auto" = Web Speech dulu lalu Vosk, "webspeech" = paksa browser, "vosk" = paksa offline
+    engine: "auto",
+    speechLang: "en-US", // bahasa untuk Web Speech API
   },
   // Threshold awal hanya tebakan/hasil prototipe, WAJIB dikalibrasi ulang pada B11 Tahap 2.
   exercises: {

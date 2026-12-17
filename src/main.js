@@ -18,6 +18,7 @@ import { validateVideoFile } from "./ui/videoUploadHelper.js";
 
 const appStatusEl = document.getElementById("app-status");
 appStatusEl.textContent = `${APP_NAME} v${APP_VERSION}: Pose, Optical Flow, Audio, & SessionManager terhubung via event bus.`;
+const voiceStatusEl = document.getElementById("voice-status");
 
 let activeVadOnlyMic = null;
 let simPoseTs = 1000;
@@ -60,6 +61,9 @@ const poseStage = createPoseStageView({
     } catch {
       poseStage.setCameraRunning(false);
     }
+    // Klik tombol ini adalah user gesture yang sah untuk AudioContext & izin mikrofon,
+    // jadi sekalian nyalakan Mic + Vosk agar perintah suara langsung siap dipakai.
+    void ensureAudioStarted();
   },
   onStopCamera: () => {
     poseModule.stop();
@@ -442,8 +446,13 @@ const audioModule = createAudioModule({
   eventBus: bus,
   onStatus: (status) => {
     audioPanel.setAudioStatus(status);
+    setVoiceStatus(status);
     if (status.state === "error" && !audioModule.isRunning() && !activeVadOnlyMic) {
       audioPanel.setButtonsRunning(false);
+    }
+    if (status.state === "listening") {
+      const eng = status.detail?.engine === "webspeech" ? "Web Speech (online)" : "Vosk (offline)";
+      audioPanel.appendLog(`Mesin suara aktif: ${eng}.`);
     }
     if (status.state === "model_ready" && status.detail) {
       const { loadTimeMs, grammarActive } = status.detail;
@@ -493,6 +502,84 @@ bus.on(Events.REP, ({ exercise, count }) => {
 const initial = sessionManager.getState();
 statusPanel.render(initial);
 poseStage.setExerciseHint(initial.exercise);
+
+const VOICE_STATUS_LABEL = {
+  loading_model: "Suara: memuat model… (pertama kali 10–60 detik)",
+  model_ready: "Suara: model siap, menyiapkan mikrofon…",
+  starting_mic: "Suara: meminta izin mikrofon…",
+  listening: "Suara: siap — ucapkan “start”",
+  vad_only: "Suara: uji VAD aktif",
+  stopped: "Suara: mikrofon berhenti",
+  disposed: "Suara: model dilepas",
+  error: "Suara: gagal — cek model & izin mikrofon",
+};
+
+/**
+ * Tampilkan status pipeline suara di halaman utama agar pengguna tahu
+ * kapan perintah suara benar-benar siap (tanpa membuka panel teknis).
+ * @param {{ state: string, message?: string }} status
+ */
+let voiceLoadingTimer = null;
+let voiceLoadingStart = 0;
+
+function setVoiceStatus({ state, message, detail }) {
+  if (!voiceStatusEl) return;
+  if (voiceLoadingTimer !== null) {
+    clearInterval(voiceLoadingTimer);
+    voiceLoadingTimer = null;
+  }
+
+  if (state === "loading_model") {
+    voiceLoadingStart = performance.now();
+    const tick = () => {
+      const sec = Math.round((performance.now() - voiceLoadingStart) / 1000);
+      voiceStatusEl.textContent = `Suara: memuat model… ${sec} dtk`;
+    };
+    tick();
+    voiceLoadingTimer = setInterval(tick, 500);
+    voiceStatusEl.className = "status-line status-warn";
+    return;
+  }
+
+  if (state === "error") {
+    const code = typeof detail === "string" && detail ? ` (${detail})` : "";
+    voiceStatusEl.textContent = `Suara: gagal${code} — cek izin mikrofon / model`;
+    voiceStatusEl.className = "status-line status-err";
+    return;
+  }
+
+  if (state === "listening") {
+    const engLabel = detail?.engine === "webspeech" ? "Web Speech" : "Vosk offline";
+    voiceStatusEl.textContent = `Suara: siap (${engLabel}) — ucapkan “start”`;
+    voiceStatusEl.className = "status-line status-ok";
+    return;
+  }
+
+  voiceStatusEl.textContent = VOICE_STATUS_LABEL[state] ?? message ?? "Suara: belum aktif";
+  voiceStatusEl.className =
+    state === "error"
+      ? "status-line status-err"
+      : state === "model_ready"
+        ? "status-line status-ok"
+        : "status-line status-warn";
+}
+
+/**
+ * Nyalakan mikrofon + engine Vosk sekali saja (idempoten).
+ * Dipanggil dari klik "Nyalakan Kamera" supaya pengguna tidak perlu
+ * membuka panel teknis untuk mengaktifkan perintah suara.
+ */
+async function ensureAudioStarted() {
+  if (activeVadOnlyMic || audioModule.isRunning()) return;
+  audioPanel.setButtonsRunning(true);
+  try {
+    await audioModule.start();
+  } catch (err) {
+    audioPanel.setButtonsRunning(false);
+    const msg = err instanceof Error ? err.message : "Gagal memuat audio.";
+    audioPanel.appendLog(`Audio otomatis gagal: ${msg}`);
+  }
+}
 
 /**
  * Muat model Vosk tanpa memblokir UI (dipicu setelah kamera aktif atau tombol Preload Model).

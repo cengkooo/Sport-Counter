@@ -65,7 +65,27 @@ export function createVoskEngine(options = {}) {
       const resolvedUrl = resolveModelUrl(modelUrl);
       const createModelImpl = await resolveCreateModel();
       const t0 = performance.now();
-      model = await createModelImpl(resolvedUrl, logLevel);
+      const timeoutMs = Number(CONFIG.audio.modelLoadTimeoutMs) || 180000;
+      let timer = null;
+      try {
+        model = await Promise.race([
+          createModelImpl(resolvedUrl, logLevel),
+          new Promise((_, reject) => {
+            timer = setTimeout(
+              () =>
+                reject(
+                  new Error(
+                    `Model suara gagal dimuat setelah ${Math.round(timeoutMs / 1000)} detik. ` +
+                      `Cek Network (F12) apakah ${modelUrl} terunduh penuh, atau restart dev server.`,
+                  ),
+                ),
+              timeoutMs,
+            );
+          }),
+        ]);
+      } finally {
+        if (timer !== null) clearTimeout(timer);
+      }
       loadTimeMs = Math.round(performance.now() - t0);
 
       if (Array.isArray(grammar) && grammar.length > 0) {
