@@ -2,106 +2,223 @@
 <html lang="id">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <title>Exercise Repetition Counter</title>
     <!-- TODO(security): Pada hosting statis GitHub Pages, header HTTP seperti X-Frame-Options
          tidak dapat dikirim dari server aplikasi. Jika CSP meta ditambahkan, wajib mengizinkan
          'wasm-unsafe-eval' untuk MediaPipe/Vosk WASM dan worker-src 'self' blob: untuk vosk-browser. -->
   </head>
   <body>
-    <main class="app-shell">
-      <!-- ===================== AREA KAMERA (FULL SCREEN) ===================== -->
-      <section class="stage-area">
-        <header class="app-header">
-          <h1>Exercise Repetition Counter</h1>
-          <p id="app-status" class="subtitle hidden">Memuat aplikasi...</p>
-        </header>
+    <main id="pb-window" class="fs-app">
+      <!-- ===================== FULL-SCREEN STAGE (100vw x 100dvh) ===================== -->
+      <section class="fs-stage-wrap" aria-label="Tampilan Kamera dan Pose">
+        <div id="stage-box" class="stage-box">
+          <div id="stage-container" class="stage">
+            <video id="video" playsinline muted></video>
+            <canvas id="flow-overlay"></canvas>
+            <canvas id="overlay"></canvas>
+          </div>
 
-        <div class="stage-frame">
-          <div class="stage-box">
-            <div id="stage-container" class="stage">
-              <video id="video" playsinline muted></video>
-              <canvas id="flow-overlay"></canvas>
-              <canvas id="overlay"></canvas>
-            </div>
+          <!-- Ornamen emoji olahraga dekoratif di tepi layar (tidak menangkap klik) -->
+          <div class="emoji-ornaments" aria-hidden="true">
+            <span class="ornament orn-1">🏀</span>
+            <span class="ornament orn-2">⚽</span>
+            <span class="ornament orn-3">🏐</span>
+            <span class="ornament orn-4">🏈</span>
+            <span class="ornament orn-5">🎾</span>
+            <span class="ornament orn-6">🤸</span>
+            <span class="ornament orn-7">🏋️</span>
+            <span class="ornament orn-8">🥇</span>
+            <span class="ornament orn-9">🏆</span>
+            <span class="ornament orn-10">🏸</span>
+          </div>
 
-            <!-- HUD: counter repetisi melayang di ujung kiri atas (di luar elemen mirror stage) -->
-            <div class="hud" id="hud-counter" aria-live="polite">
-              <div class="hud-reps-line">
-                <span id="session-reps" class="hud-reps">0</span>
-                <span class="hud-unit">rep</span>
-              </div>
-              <div class="hud-sub">
-                <span id="session-exercise" class="hud-exercise">Squat</span>
-                <span class="hud-dot">•</span>
-                <span id="session-phase" class="hud-phase">UP</span>
-              </div>
-            </div>
+          <!-- Empty state saat kamera & video mati -->
+          <div id="stage-empty" class="stage-empty" aria-hidden="true">
+            <div class="empty-ball">🏀</div>
+            <p class="empty-title">Nyalakan kamera atau unggah video uji untuk mulai</p>
+            <p class="empty-sub">Squat • Push-up • Jumping Jack</p>
           </div>
         </div>
-
-        <div class="primary-controls">
-          <button id="btn-start-camera" class="primary" type="button">Nyalakan Kamera</button>
-          <button id="btn-cmd-start" class="primary" type="button">Mulai</button>
-        </div>
-
-        <p id="pose-status" class="status-line status-warn">Kamera belum dinyalakan.</p>
-        <p id="voice-status" class="status-line status-warn">Suara: belum aktif</p>
       </section>
 
-      <!-- ===================== PANEL PETUNJUK (1/5 LAYAR, KANAN) ===================== -->
-      <aside class="guide-sidebar">
-        <section class="guide">
-          <h2>Cara Mengoperasikan</h2>
-          <ol class="guide-steps">
-            <li>Klik <b>Nyalakan Kamera</b>, lalu izinkan akses kamera &amp; mikrofon.</li>
-            <li>Atur posisi badan agar seluruh tubuh terlihat kamera.</li>
-            <li>Klik <b>Mulai</b> — hitungan repetisi tampil melayang di kiri atas.</li>
-            <li>Ganti olahraga cukup dengan ucapan, akhiri dengan <code>stop</code>.</li>
-          </ol>
-          <p id="camera-hint" class="hint"></p>
+      <!-- ===================== FLOATING HUD LAYER ===================== -->
+      <div class="hud-layer">
+        <!-- TOP HUD BAR: Kiri = Counter Rep, Tengah = Judul, Kanan = Status Pills -->
+        <header class="hud-top">
+          <!-- HUD Counter Rep melayang kiri atas -->
+          <div class="hud-counter hud-glass" id="hud-counter" aria-live="polite">
+            <div class="hud-reps-line">
+              <span id="session-reps" class="hud-reps">0</span>
+              <span class="hud-unit">rep</span>
+              <span id="hud-rep-ball" class="hud-rep-ball" aria-hidden="true">🏀</span>
+            </div>
+            <div class="hud-sub">
+              <span id="session-exercise" class="hud-exercise">Squat</span>
+              <span class="hud-dot" aria-hidden="true">•</span>
+              <span id="session-phase" class="hud-phase">UP</span>
+            </div>
+          </div>
 
-          <h3>Perintah suara</h3>
-          <ul class="guide-cmds">
-            <li><code>start</code> mulai menghitung</li>
-            <li><code>pause</code> / <code>resume</code> jeda / lanjutkan</li>
-            <li><code>stop</code> akhiri sesi</li>
-            <li><code>reset</code> nol-kan hitungan</li>
-            <li><code>how many</code> tanya jumlah repetisi</li>
-            <li><code>switch squat</code> ganti ke Squat</li>
-            <li><code>switch push up</code> ganti ke Push-up</li>
-            <li><code>switch jumping jack</code> ganti ke Jumping Jack</li>
-          </ul>
-        </section>
-
-        <!-- ===================== PANEL TEKNIS (debug) ===================== -->
-        <details class="debug-panel">
-          <summary>Panel teknis (debug &amp; pengujian)</summary>
-
-          <div class="debug-body">
-            <div class="row toggle-row">
-              <label class="toggle-item">
-                <input id="chk-flow-overlay" type="checkbox" checked />
-                <span>Visualisasi Flow (A11)</span>
-              </label>
-              <label class="toggle-item">
-                <input id="chk-flow-validation" type="checkbox" checked />
-                <span>Validasi Pose+Flow (I3)</span>
-              </label>
-              <label class="toggle-item">
-                <input id="chk-light-mode" type="checkbox" />
-                <span>Mode Ringan (R2)</span>
-              </label>
+          <!-- Pill Judul & Status melayang atas -->
+          <div class="hud-top-right">
+            <div class="hud-brand hud-glass">
+              <span class="traffic-lights" aria-hidden="true">
+                <span class="tl tl-red"></span>
+                <span class="tl tl-yellow"></span>
+                <span class="tl tl-green"></span>
+              </span>
+              <span class="brand-emoji" aria-hidden="true">🏀</span>
+              <h1 class="brand-title">Exercise Repetition Counter</h1>
+              <p id="app-status" class="sr-only">Memuat aplikasi...</p>
+              <span id="title-mic-badge" class="mic-pill hidden" aria-live="polite">
+                <span class="mic-dot" aria-hidden="true"></span>
+                Mic aktif
+              </span>
             </div>
 
-            <div class="status-bar">
-              <div class="row" style="gap: 6px">
-                <span id="flow-badge" class="badge">Flow: Menunggu</span>
-                <span id="pose-fps" class="fps">- FPS</span>
+            <div class="hud-status-pills">
+              <p id="pose-status" class="status-pill status-warn" aria-live="polite">
+                Kamera belum dinyalakan.
+              </p>
+              <p id="voice-status" class="status-pill status-warn" aria-live="polite">
+                Suara: belum aktif
+              </p>
+              <span id="flow-badge" class="badge">Flow: Menunggu</span>
+              <span id="pose-fps" class="fps">- FPS</span>
+            </div>
+          </div>
+        </header>
+
+        <!-- Celebrasi ringan saat stop dengan rep > 0 -->
+        <div id="hud-confetti" class="hud-confetti" aria-hidden="true">🏆</div>
+
+        <!-- BOTTOM FLOATING HUD STACK -->
+        <div class="hud-bottom">
+          <!-- Live transcript pill -->
+          <div id="voice-transcript-pill" class="transcript-pill hidden" aria-live="polite"></div>
+
+          <!-- Bar kontrol Uji Video Lokal (I4 & T3) melayang di atas dock -->
+          <div id="video-bar" class="video-bar hud-glass hidden">
+            <div class="video-bar-top">
+              <span class="stat-label">Video uji: <strong id="video-filename">-</strong></span>
+              <span id="video-time" class="fps">00:00 / 00:00</span>
+            </div>
+            <div class="video-bar-controls">
+              <button id="btn-video-play" data-testid="btn-video-play" class="btn btn-primary" type="button">
+                Putar
+              </button>
+              <button id="btn-video-replay" data-testid="btn-video-replay" class="btn" type="button">
+                Ulang
+              </button>
+              <button id="btn-video-close" data-testid="btn-video-close" class="btn btn-danger" type="button">
+                Tutup Video
+              </button>
+              <label class="inline-field" for="input-gt-reps">
+                <span>GT (T3):</span>
+                <input
+                  id="input-gt-reps"
+                  data-testid="input-gt-reps"
+                  type="number"
+                  min="0"
+                  step="1"
+                  placeholder="mis. 10"
+                />
+              </label>
+              <span id="video-eval-text" class="eval-badge">Isi GT untuk hitung Akurasi &amp; MAE</span>
+            </div>
+          </div>
+
+          <div class="hud-bottom-row">
+            <!-- DOCK TOOLBAR MELAYANG (GLASSMORPHISM HUD) -->
+            <div class="dock hud-glass" role="toolbar" aria-label="Kontrol utama latihan">
+              <div
+                id="exercise-buttons"
+                class="segmented-group"
+                role="radiogroup"
+                aria-label="Pilih jenis latihan"
+              >
+                <button
+                  class="btn-seg active"
+                  data-exercise="squat"
+                  data-testid="btn-exercise-squat"
+                  type="button"
+                  role="radio"
+                  aria-checked="true"
+                >
+                  <span class="seg-emoji" aria-hidden="true">🏋️</span>
+                  <span class="seg-label">Squat</span>
+                </button>
+                <button
+                  class="btn-seg"
+                  data-exercise="pushup"
+                  data-testid="btn-exercise-pushup"
+                  type="button"
+                  role="radio"
+                  aria-checked="false"
+                >
+                  <span class="seg-emoji" aria-hidden="true">💪</span>
+                  <span class="seg-label">Push-up</span>
+                </button>
+                <button
+                  class="btn-seg"
+                  data-exercise="jumpingJack"
+                  data-testid="btn-exercise-jumpingjack"
+                  type="button"
+                  role="radio"
+                  aria-checked="false"
+                >
+                  <span class="seg-emoji" aria-hidden="true">🤸</span>
+                  <span class="seg-label">Jumping Jack</span>
+                </button>
               </div>
-              <div class="row">
-                <button id="btn-stop-camera" class="danger" type="button" disabled>Hentikan Kamera</button>
-                <button id="btn-upload-video" type="button">Uji Video (I4)</button>
+
+              <div class="dock-center">
+                <button
+                  id="btn-start-camera"
+                  data-testid="btn-camera-start"
+                  class="btn btn-icon-stack"
+                  type="button"
+                >
+                  <span class="btn-ico" aria-hidden="true">📷</span>
+                  <span class="btn-lbl">Nyalakan Kamera</span>
+                </button>
+
+                <button
+                  id="btn-stop-camera"
+                  data-testid="btn-camera-stop"
+                  class="btn btn-danger btn-icon-stack"
+                  type="button"
+                  disabled
+                >
+                  <span class="btn-ico" aria-hidden="true">⏹️</span>
+                  <span class="btn-lbl">Hentikan Kamera</span>
+                </button>
+
+                <div id="shutter-ring" class="shutter-wrap">
+                  <button
+                    id="btn-cmd-start"
+                    data-testid="btn-start"
+                    class="btn-shutter"
+                    type="button"
+                    aria-label="Mulai sesi latihan"
+                  >
+                    <span class="shutter-core">
+                      <span class="shutter-dot" aria-hidden="true"></span>
+                      <span id="shutter-label" class="shutter-text">Mulai</span>
+                    </span>
+                  </button>
+                </div>
+
+                <button
+                  id="btn-upload-video"
+                  data-testid="btn-upload-video"
+                  class="btn btn-icon-stack"
+                  type="button"
+                >
+                  <span class="btn-ico" aria-hidden="true">🎬</span>
+                  <span class="btn-lbl">Uji Video (I4)</span>
+                </button>
                 <input
                   id="input-video-file"
                   type="file"
@@ -110,131 +227,293 @@
                   aria-label="Pilih video uji lokal"
                 />
               </div>
-            </div>
 
-            <div id="video-bar" class="video-bar hidden">
-              <div class="row" style="justify-content: space-between">
-                <span class="stat-label">Video uji: <strong id="video-filename">-</strong></span>
-                <span id="video-time" class="fps">00:00 / 00:00</span>
-              </div>
-              <div class="row" style="margin-top: 8px">
-                <button id="btn-video-play" class="primary" type="button">Putar</button>
-                <button id="btn-video-replay" type="button">Ulang</button>
-                <button id="btn-video-close" class="danger" type="button">Tutup Video</button>
-                <label class="inline-field">
-                  <span>GT (T3):</span>
-                  <input id="input-gt-reps" type="number" min="0" step="1" placeholder="mis. 10" />
-                </label>
-                <span id="video-eval-text" class="stat-label">-</span>
+              <div class="dock-right">
+                <button
+                  id="btn-panel-toggle"
+                  data-testid="btn-panel-toggle"
+                  class="btn btn-panel"
+                  type="button"
+                  aria-expanded="false"
+                  aria-controls="panel-drawer"
+                >
+                  <span aria-hidden="true">⚙️</span>
+                  <span>Panel</span>
+                </button>
               </div>
             </div>
 
-            <details id="angles-details">
-              <summary>Sudut sendi (untuk debugging)</summary>
-              <div class="angles">
-                <div><span>Siku kiri</span><b id="angle-lelbow">-</b></div>
-                <div><span>Siku kanan</span><b id="angle-relbow">-</b></div>
-                <div><span>Lutut kiri</span><b id="angle-lknee">-</b></div>
-                <div><span>Lutut kanan</span><b id="angle-rknee">-</b></div>
-              </div>
-            </details>
-
-            <section class="debug-section" aria-label="Status Sesi &amp; Kontrol Olahraga">
-              <h3>Status Sesi &amp; Kontrol</h3>
-
-              <div id="exercise-buttons" class="exercise-grid">
-                <button data-exercise="squat" type="button">Squat</button>
-                <button data-exercise="pushup" type="button">Push-up</button>
-                <button data-exercise="jumpingJack" type="button">Jumping Jack</button>
-              </div>
-
-              <div class="stats-grid" style="margin-top: 10px">
-                <div class="stat-box">
-                  <span class="stat-label">Status Sesi</span>
-                  <b id="session-status" class="stat-value">IDLE</b>
+            <!-- KARTU STATUS SESI & KONTROL MELAYANG (SELALU TERLIHAT TANPA BUKA PANEL) -->
+            <section
+              id="session-controls-card"
+              class="hud-glass session-card"
+              aria-label="Status Sesi &amp; Kontrol Olahraga"
+            >
+              <div class="session-top-strip">
+                <div class="stat-chip">
+                  <span class="stat-label">Status</span>
+                  <b id="session-status" class="stat-value" aria-live="polite">IDLE</b>
                 </div>
-                <div class="stat-box">
-                  <span class="stat-label">Perintah Terakhir</span>
+                <div class="stat-chip">
+                  <span class="stat-label">Perintah</span>
                   <b id="session-last-cmd" class="stat-value">-</b>
                 </div>
               </div>
 
-              <div id="calib-wrap" class="hidden">
+              <div id="calib-wrap" class="calib-wrap hidden">
                 <span id="calib-text" class="stat-label">Kalibrasi posisi atas Push-up: 0%</span>
                 <div class="meter-wrap">
                   <div id="calib-bar" class="meter-bar calib"></div>
                 </div>
               </div>
 
-              <div id="session-notice" class="notice"></div>
+              <div id="session-notice" class="notice" aria-live="polite"></div>
 
               <div class="control-grid">
-                <button id="btn-cmd-pause" type="button" disabled>Jeda (pause)</button>
-                <button id="btn-cmd-reset" type="button" disabled>Reset (reset)</button>
-                <button id="btn-cmd-stop" class="danger" type="button" disabled>Stop (stop)</button>
+                <button id="btn-cmd-pause" data-testid="btn-pause" class="btn" type="button" disabled>
+                  Jeda (pause)
+                </button>
+                <button id="btn-cmd-reset" data-testid="btn-reset" class="btn" type="button" disabled>
+                  Reset (reset)
+                </button>
+                <button
+                  id="btn-cmd-stop"
+                  data-testid="btn-stop"
+                  class="btn btn-danger"
+                  type="button"
+                  disabled
+                >
+                  Stop (stop)
+                </button>
               </div>
             </section>
+          </div>
+        </div>
+      </div>
 
-            <section class="debug-section" aria-label="Kontrol Suara &amp; Alat Uji">
-              <div class="row" style="justify-content: space-between">
-                <h3 style="margin: 0">Audio &amp; Voice</h3>
-                <div class="row">
-                  <span id="model-badge" class="badge">Mengecek model...</span>
-                  <span id="mic-badge" class="badge">Nonaktif</span>
-                </div>
-              </div>
+      <!-- ===================== FLOATING PANEL DRAWER (SIDE HUD / MOBILE SHEET) ===================== -->
+      <div id="sheet-backdrop" class="sheet-backdrop" aria-hidden="true"></div>
 
+      <aside
+        id="panel-drawer"
+        class="panel-drawer hud-glass"
+        aria-label="Panel Kontrol, Panduan, dan Teknis"
+      >
+        <div class="sheet-header">
+          <div class="sheet-handle" aria-hidden="true"></div>
+          <div class="sheet-title-row">
+            <h2>Panel Kontrol &amp; Panduan</h2>
+            <button
+              id="btn-sheet-close"
+              data-testid="btn-sheet-close"
+              class="btn btn-close-sheet"
+              type="button"
+              aria-label="Tutup panel"
+            >
+              ✕
+            </button>
+          </div>
+        </div>
+
+        <div class="panel-scroll">
+          <!-- Sudut Sendi (Debug) -->
+          <details id="angles-details" data-testid="details-joint-angles" class="glass-card panel-section">
+            <summary>Sudut sendi (untuk debugging)</summary>
+            <div class="angles">
+              <div><span>Siku kiri</span><b id="angle-lelbow">-</b></div>
+              <div><span>Siku kanan</span><b id="angle-relbow">-</b></div>
+              <div><span>Lutut kiri</span><b id="angle-lknee">-</b></div>
+              <div><span>Lutut kanan</span><b id="angle-rknee">-</b></div>
+            </div>
+          </details>
+
+          <!-- Audio & Voice Card -->
+          <section class="glass-card panel-section" aria-label="Kontrol Suara">
+            <div class="row row-between">
+              <h2 class="section-title">Audio &amp; Voice</h2>
               <div class="row">
-                <button id="btn-start-audio" class="primary" type="button">Aktifkan Mic &amp; Suara</button>
-                <button id="btn-start-vad" type="button">Uji Mic + VAD</button>
-                <button id="btn-stop-audio" class="danger" type="button" disabled>Hentikan Mic</button>
+                <span id="model-badge" class="badge">Mengecek model...</span>
+                <span id="mic-badge" class="badge">Nonaktif</span>
+              </div>
+            </div>
+
+            <div class="btn-grid-2">
+              <button
+                id="btn-start-audio"
+                data-testid="btn-mic-enable"
+                class="btn btn-primary"
+                type="button"
+              >
+                Aktifkan Mic &amp; Suara
+              </button>
+              <button id="btn-start-vad" data-testid="btn-mic-test" class="btn" type="button">
+                Uji Mic + VAD
+              </button>
+              <button
+                id="btn-stop-audio"
+                data-testid="btn-mic-stop"
+                class="btn btn-danger"
+                type="button"
+                disabled
+              >
+                Hentikan Mic
+              </button>
+              <button
+                id="btn-preload-model"
+                data-testid="btn-model-preload"
+                class="btn"
+                type="button"
+                disabled
+              >
+                Preload Model
+              </button>
+            </div>
+
+            <div class="row" style="margin-top: 8px">
+              <button
+                id="btn-dispose-model"
+                data-testid="btn-model-release"
+                class="btn btn-danger btn-full"
+                type="button"
+                disabled
+              >
+                Lepas Model (~300 MB)
+              </button>
+            </div>
+
+            <p id="audio-status-detail" class="hint">
+              Klik tombol di atas untuk memulai (user gesture diperlukan untuk AudioContext).
+            </p>
+
+            <div class="meter-card">
+              <div class="meter-metrics">
+                <span>RMS: <code id="rms-val">0.000</code></span>
+                <span>ZCR: <code id="zcr-val">0.000</code></span>
+                <span>Thr: <code id="vad-thresh">-</code></span>
+                <span id="vad-badge" class="badge">Diam</span>
+              </div>
+              <div class="meter-wrap">
+                <div id="rms-bar" class="meter-bar meter-transform"></div>
+              </div>
+            </div>
+          </section>
+
+          <!-- Panduan & Petunjuk Kamera Kontekstual (U1) -->
+          <details class="glass-card panel-section" open>
+            <summary>Cara Mengoperasikan &amp; Perintah Suara</summary>
+            <div class="guide">
+              <ol class="guide-steps">
+                <li>Klik <b>Nyalakan Kamera</b>, lalu izinkan akses kamera &amp; mikrofon.</li>
+                <li>Atur posisi badan agar seluruh tubuh terlihat kamera.</li>
+                <li>Klik <b>Mulai</b> — hitungan repetisi tampil melayang di kiri atas.</li>
+                <li>Ganti olahraga lewat tombol atau ucapan, akhiri dengan <code>stop</code>.</li>
+              </ol>
+              <p id="camera-hint" class="hint hint-box"></p>
+
+              <h3 class="subhead">Perintah suara (9 command)</h3>
+              <ul class="guide-cmds">
+                <li><code>start</code> mulai menghitung</li>
+                <li><code>pause</code> / <code>resume</code> jeda / lanjutkan</li>
+                <li><code>stop</code> akhiri sesi</li>
+                <li><code>reset</code> nol-kan hitungan</li>
+                <li><code>how many</code> tanya jumlah repetisi</li>
+                <li><code>switch squat</code> ganti ke Squat</li>
+                <li><code>switch push up</code> ganti ke Push-up</li>
+                <li><code>switch jumping jack</code> ganti ke Jumping Jack</li>
+              </ul>
+            </div>
+          </details>
+
+          <!-- Developer Tools & Mode Teknis (A11, I3, R2, A7) -->
+          <details id="devtools-details" class="glass-card panel-section debug-panel" open>
+            <summary>Developer Tools &amp; Pengaturan Pipeline</summary>
+
+            <div class="debug-body">
+              <div class="toggle-list">
+                <label class="toggle-item">
+                  <input
+                    id="chk-flow-overlay"
+                    data-testid="chk-flow-overlay"
+                    type="checkbox"
+                    checked
+                  />
+                  <span>Visualisasi Flow (A11)</span>
+                </label>
+                <label class="toggle-item">
+                  <input
+                    id="chk-flow-validation"
+                    data-testid="chk-flow-validation"
+                    type="checkbox"
+                    checked
+                  />
+                  <span>Validasi Pose+Flow (I3)</span>
+                </label>
+                <label class="toggle-item">
+                  <input id="chk-light-mode" data-testid="chk-light-mode" type="checkbox" />
+                  <span>Mode Ringan (R2)</span>
+                </label>
               </div>
 
-              <div class="row">
-                <button id="btn-preload-model" type="button" disabled>Preload Model</button>
-                <button id="btn-dispose-model" type="button" disabled>Lepas Model (~300 MB)</button>
-              </div>
-
-              <p id="audio-status-detail" class="hint">
-                Klik tombol di atas untuk memulai (user gesture diperlukan untuk AudioContext).
-              </p>
-
-              <div>
-                <div class="row" style="justify-content: space-between; font-size: 0.84rem">
-                  <span>RMS: <code id="rms-val">0.000</code></span>
-                  <span>ZCR: <code id="zcr-val">0.000</code></span>
-                  <span>Thr: <code id="vad-thresh">-</code></span>
-                  <span id="vad-badge" class="badge">Diam</span>
-                </div>
-                <div class="meter-wrap">
-                  <div id="rms-bar" class="meter-bar meter-transform"></div>
-                </div>
-              </div>
-
-              <div class="row">
+              <div class="sim-row">
                 <input
                   id="sim-transcript"
+                  data-testid="input-transcript-sim"
                   type="text"
                   placeholder="Simulasi transkrip (mis. pause)"
                   aria-label="Simulasi transkrip"
                 />
-                <button id="btn-sim-transcript" type="button">Uji Matcher</button>
+                <button
+                  id="btn-sim-transcript"
+                  data-testid="btn-matcher-test"
+                  class="btn"
+                  type="button"
+                >
+                  Uji Matcher
+                </button>
               </div>
 
-              <div class="row">
-                <button id="btn-sim-pose-rep" type="button">Simulasi 1 Rep</button>
-                <button id="btn-rec-toggle" type="button">Rekam Pose (A7)</button>
-                <button id="btn-export-pose" type="button" disabled>Export JSON</button>
+              <div class="btn-grid-2">
+                <button id="btn-sim-pose-rep" data-testid="btn-sim-rep" class="btn" type="button">
+                  Simulasi 1 Rep
+                </button>
+                <button
+                  id="btn-rec-toggle"
+                  data-testid="btn-record-pose"
+                  class="btn"
+                  type="button"
+                >
+                  Rekam Pose (A7)
+                </button>
+              </div>
+
+              <div class="row row-between">
+                <button
+                  id="btn-export-pose"
+                  data-testid="btn-export-json"
+                  class="btn"
+                  type="button"
+                  disabled
+                >
+                  Export JSON
+                </button>
                 <span id="rec-count" class="stat-label">0 frame</span>
               </div>
+            </div>
+          </details>
 
-              <h3>Log Event</h3>
-              <ul id="command-log" class="log"></ul>
-            </section>
-          </div>
-        </details>
+          <!-- Log Event -->
+          <section class="glass-card panel-section" aria-label="Log Event">
+            <div class="row row-between">
+              <h2 class="section-title">Log Event</h2>
+            </div>
+            <ul id="command-log" class="log"></ul>
+          </section>
+        </div>
       </aside>
     </main>
+
+    <!-- Toast pesan alasan tombol disabled / notifikasi singkat -->
+    <div id="ui-toast" class="ui-toast hidden" role="status" aria-live="polite"></div>
 
     <script type="module" src="/src/main.js"></script>
   </body>
