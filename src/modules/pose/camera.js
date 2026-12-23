@@ -26,6 +26,75 @@ export function cameraErrorMessage(err) {
 const trackEndedCleanups = new WeakMap();
 
 /**
+ * Tentukan target resolusi ideal berdasarkan orientasi viewport agar sensor
+ * kamera tidak ter-crop (desktop 16:9 wide, mobile portrait 4:3).
+ *
+ * @param {Object} [cameraCfg]
+ * @returns {{ width: number, height: number }}
+ */
+function resolveCameraTargetDimensions(cameraCfg = CONFIG.camera) {
+  const isPortraitViewport =
+    typeof globalThis.innerWidth === "number" &&
+    typeof globalThis.innerHeight === "number" &&
+    globalThis.innerHeight > globalThis.innerWidth;
+  const hasPortraitOverride =
+    cameraCfg?.portraitWidth != null ||
+    cameraCfg?.portraitHeight != null ||
+    cameraCfg === CONFIG.camera;
+
+  if (isPortraitViewport && hasPortraitOverride) {
+    return {
+      width:
+        cameraCfg?.portraitWidth ??
+        CONFIG.camera.portraitWidth ??
+        cameraCfg?.width ??
+        CONFIG.camera.width,
+      height:
+        cameraCfg?.portraitHeight ??
+        CONFIG.camera.portraitHeight ??
+        cameraCfg?.height ??
+        CONFIG.camera.height,
+    };
+  }
+
+  return {
+    width: cameraCfg?.width ?? CONFIG.camera.width,
+    height: cameraCfg?.height ?? CONFIG.camera.height,
+  };
+}
+
+/**
+ * Turunkan zoom track kamera ke nilai minimum yang didukung perangkat (mis. 0.5x/1x)
+ * supaya field of view selebar mungkin tanpa melempar error pada browser yang tidak mendukung.
+ *
+ * @param {MediaStream} stream
+ * @param {Object} [cameraCfg]
+ */
+async function applyWidestZoom(stream, cameraCfg = CONFIG.camera) {
+  if ((cameraCfg?.preferWidestZoom ?? CONFIG.camera.preferWidestZoom) === false) {
+    return;
+  }
+  const track = stream?.getVideoTracks?.()?.[0];
+  if (
+    !track ||
+    typeof track.getCapabilities !== "function" ||
+    typeof track.applyConstraints !== "function"
+  ) {
+    return;
+  }
+  try {
+    const caps = track.getCapabilities();
+    const minZoom = caps?.zoom?.min;
+    if (!Number.isFinite(minZoom)) return;
+    const settings = typeof track.getSettings === "function" ? track.getSettings() : null;
+    if (Number.isFinite(settings?.zoom) && settings.zoom <= minZoom) return;
+    await track.applyConstraints({ advanced: [{ zoom: minZoom }] });
+  } catch {
+    // Abaikan jika perangkat/driver menolak perubahan zoom; tetap pakai stream aktif.
+  }
+}
+
+/**
  * Buka stream kamera webcam ke elemen <video>.
  *
  * @param {HTMLVideoElement} videoEl
@@ -47,14 +116,13 @@ export async function startCamera(
     throw new Error("Browser tidak mendukung akses kamera (getUserMedia).");
   }
 
-  const width = cameraCfg.width ?? CONFIG.camera.width;
-  const height = cameraCfg.height ?? CONFIG.camera.height;
+  const { width, height } = resolveCameraTargetDimensions(cameraCfg);
   const videoConstraints = {
     width: { ideal: width },
     height: { ideal: height },
     facingMode: "user",
   };
-  if (cameraCfg.deviceId) {
+  if (cameraCfg?.deviceId) {
     videoConstraints.deviceId = { ideal: cameraCfg.deviceId };
   }
 
@@ -73,6 +141,8 @@ export async function startCamera(
     videoEl.srcObject = null;
     throw err;
   }
+
+  await applyWidestZoom(stream, cameraCfg);
 
   if (typeof onEnded === "function" && typeof stream.getVideoTracks === "function") {
     const cleanups = [];

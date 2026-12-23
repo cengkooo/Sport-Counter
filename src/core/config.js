@@ -4,8 +4,11 @@ export const APP_VERSION = "0.1.0";
 
 export const CONFIG = {
   camera: {
-    width: 640,
-    height: 480,
+    width: 1280,
+    height: 720,
+    portraitWidth: 720,
+    portraitHeight: 960,
+    preferWidestZoom: true,
     deviceId: null, // isi kalau mau memilih kamera tertentu (mis. bukan Continuity Camera di Mac)
   },
   pose: {
