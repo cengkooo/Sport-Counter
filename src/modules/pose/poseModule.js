@@ -105,6 +105,17 @@ export function createPoseModule(options) {
     if (!opts.force && video.currentTime === lastVideoTime) return null;
     lastVideoTime = video.currentTime;
 
+    if (
+      canvas &&
+      video.videoWidth > 0 &&
+      video.videoHeight > 0 &&
+      (canvas.width !== video.videoWidth || canvas.height !== video.videoHeight)
+    ) {
+      canvas.width = video.videoWidth;
+      canvas.height = video.videoHeight;
+      options?.onVideoDimensions?.({ width: video.videoWidth, height: video.videoHeight });
+    }
+
     const width = canvas?.width || video.videoWidth || cfg.camera.width;
     const height = canvas?.height || video.videoHeight || cfg.camera.height;
 

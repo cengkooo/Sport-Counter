@@ -213,6 +213,86 @@ describe("Error Handling Perangkat Terputus di Tengah Sesi (I5)", () => {
     expect(statuses[statuses.length - 1].state).toBe("error");
   });
 
+  it("startCamera memilih resolusi lebar desktop/mobile dan mengatur zoom minimum bila didukung", async () => {
+    const origInnerW = globalThis.innerWidth;
+    const origInnerH = globalThis.innerHeight;
+    try {
+      const makeFakeMedia = ({ minZoom = 0.5, currentZoom = 1 } = {}) => {
+        const track = {
+          stop: vi.fn(),
+          getCapabilities: vi.fn(() => ({ zoom: { min: minZoom, max: 3 } })),
+          getSettings: vi.fn(() => ({ zoom: currentZoom })),
+          applyConstraints: vi.fn(async () => {}),
+        };
+        const stream = { getTracks: () => [track], getVideoTracks: () => [track] };
+        const mediaDevices = { getUserMedia: vi.fn(async () => stream) };
+        return { track, mediaDevices };
+      };
+
+      // Desktop / landscape -> 1280x720 wide + zoom diturunkan ke min
+      globalThis.innerWidth = 1440;
+      globalThis.innerHeight = 900;
+      const desktop = makeFakeMedia({ minZoom: 1, currentZoom: 1.5 });
+      const videoDesktop = { srcObject: null, play: vi.fn(async () => {}), videoWidth: 1280, videoHeight: 720 };
+      const resDesktop = await startCamera(videoDesktop, undefined, desktop.mediaDevices);
+      expect(desktop.mediaDevices.getUserMedia).toHaveBeenCalledWith({
+        video: { width: { ideal: 1280 }, height: { ideal: 720 }, facingMode: "user" },
+        audio: false,
+      });
+      expect(desktop.track.applyConstraints).toHaveBeenCalledWith({ advanced: [{ zoom: 1 }] });
+      expect(resDesktop).toMatchObject({ width: 1280, height: 720 });
+
+      // Mobile / portrait -> 720x960 (4:3 uncropped) + ultrawide zoom 0.5
+      globalThis.innerWidth = 390;
+      globalThis.innerHeight = 844;
+      const mobile = makeFakeMedia({ minZoom: 0.5, currentZoom: 1 });
+      mobile.track.applyConstraints.mockRejectedValueOnce(new Error("unsupported"));
+      const videoMobile = { srcObject: null, play: vi.fn(async () => {}), videoWidth: 720, videoHeight: 960 };
+      const resMobile = await startCamera(videoMobile, undefined, mobile.mediaDevices);
+      expect(mobile.mediaDevices.getUserMedia).toHaveBeenCalledWith({
+        video: { width: { ideal: 720 }, height: { ideal: 960 }, facingMode: "user" },
+        audio: false,
+      });
+      expect(mobile.track.applyConstraints).toHaveBeenCalledWith({ advanced: [{ zoom: 0.5 }] });
+      expect(resMobile).toMatchObject({ width: 720, height: 960 });
+    } finally {
+      globalThis.innerWidth = origInnerW;
+      globalThis.innerHeight = origInnerH;
+    }
+  });
+
+  it("PoseModule menyinkronkan ukuran canvas bila orientasi video berubah di tengah sesi", async () => {
+    const fakeVideo = { videoWidth: 720, videoHeight: 960, currentTime: 0 };
+    const fakeCanvas = { width: 0, height: 0, getContext: () => null };
+    const dimChanges = [];
+
+    const pose = createPoseModule({
+      video: fakeVideo,
+      canvas: fakeCanvas,
+      landmarkerFactory: async () => ({ detectForVideo: () => ({ landmarks: [] }), close: vi.fn() }),
+      cameraStarter: async () => ({ stream: null, width: 720, height: 960 }),
+      cameraStopper: vi.fn(),
+      requestFrame: () => 1,
+      cancelFrame: vi.fn(),
+      onVideoDimensions: (dims) => dimChanges.push(dims),
+    });
+
+    await pose.start();
+    expect(fakeCanvas.width).toBe(720);
+    expect(fakeCanvas.height).toBe(960);
+
+    // Simulasi rotasi ke landscape
+    fakeVideo.videoWidth = 1280;
+    fakeVideo.videoHeight = 720;
+    fakeVideo.currentTime = 0.1;
+    pose.processFrame(200);
+
+    expect(fakeCanvas.width).toBe(1280);
+    expect(fakeCanvas.height).toBe(720);
+    expect(dimChanges.at(-1)).toEqual({ width: 1280, height: 720 });
+    pose.dispose();
+  });
+
   it("createMicStream menangani track mikrofon ended tanpa crash", async () => {
     const audioTrackListeners = {};
     const fakeAudioTrack = {
